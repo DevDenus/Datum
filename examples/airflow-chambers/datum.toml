@@ -1,0 +1,52 @@
+schema = 1
+name = "Обдув двух камер с боковым и верхним выходами"
+units = "mm"
+
+[cfd]
+parts = ["корпус", "крышка", "полка"]
+step = "CELL"
+density = "RHO"
+viscosity = "NU"
+model = "laminar"
+
+[[cfd.ports]]
+name = "Нижний вентилятор"
+type = "fan"
+direction = "in"
+face = "-X"
+bounds = [16, 32, 8, 20]
+fan_flow = "FAN_FLOW"
+fan_pressure = "FAN_HEAD"
+
+[[cfd.ports]]
+name = "Верхний вентилятор"
+type = "fan"
+direction = "in"
+face = "-X"
+bounds = [16, 32, 28, 40]
+fan_flow = "FAN_FLOW"
+fan_pressure = "FAN_HEAD"
+
+[[cfd.ports]]
+name = "Боковое окно"
+type = "opening"
+face = "+Y"
+bounds = [68, 84, 8, 20]
+
+[[cfd.ports]]
+name = "Крышка"
+type = "opening"
+face = "+Z"
+bounds = [68, 84, 16, 32]
+
+[[cfd.sections]]
+name = "Между камерами"
+bounds = [0, 0, 24, "START", 48, 24]
+
+[[cfd.sections]]
+name = "Верхний канал"
+bounds = [48, 0, 24, 48, 48, 48]
+
+[[cfd.sections]]
+name = "Нижний канал"
+bounds = [48, 0, 0, 48, 48, 24]

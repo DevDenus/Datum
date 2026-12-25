@@ -194,7 +194,7 @@ datum export ~/parts/plate   # 3MF и STL в output/, в позе печати
 | `examples/gridfinity` | ящик с отсеками и плита под сетку 42 мм (`datum.std.gridfinity`) |
 | `examples/enclosure` | корпус под плату с USB-C, крышка на винтах снизу (`datum.std.enclosure`) |
 | `examples/pi5-case` | корпус Raspberry Pi 5 по механическому чертежу: порты заподлицо, крышка на губке, ответ «нужен ли вентилятор» |
-| `examples/airflow`, `examples/airflow-3d` | [Обдув корпуса в OpenFOAM на CPU](docs/cfd.md) — объёмные линии тока и расход через проходы в полках. [Текущие ограничения](docs/cfd.md#текущие-ограничения) |
+| `examples/airflow`, `airflow-3d`, `airflow-round`, `airflow-chambers`, `airflow-fan` | [Обдув корпуса в OpenFOAM на CPU](docs/cfd.md) — выделение воздуха из сборки, несколько вентиляторов и выходов, сетка и линии тока в 3D. [Текущие ограничения](docs/cfd.md#текущие-ограничения) |
 | `examples/sculpt` | подставка под шар — скульптура полем: предел уклона, узор, черновик |
 | `examples/spool` | подставка под катушки: 168 канавок одним конвейером |
 

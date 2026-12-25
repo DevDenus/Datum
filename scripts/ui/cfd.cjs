@@ -101,6 +101,44 @@ module.exports = async function run({ win, app }) {
   await shot('-3');
   await js(`document.querySelector('[data-action="cfd-launch"]').click()`);
   await sleep(250);
+  const hasReport = () => js(`Array.from(document.querySelectorAll('.cfd-report'))
+    .some((el) => el.textContent.includes('заданный приток'))`);
+  if (!(await hasReport())) {
+    return fail('Окно не показывает отчёт расчёта, запущенного через API');
+  }
+  const fits = await js(`(() => {
+    const menu = document.querySelector('.cfd-menu');
+    const host = document.querySelector('.viewport-host').getBoundingClientRect();
+    menu.scrollTop = menu.scrollHeight;
+    const report = menu.querySelector('.cfd-report').getBoundingClientRect();
+    menu.scrollTop = 0;
+    return report.bottom <= host.bottom && report.right <= host.right && report.left >= host.left;
+  })()`);
+  if (!fits) return fail('Конец отчёта CFD недоступен при прокрутке');
+  await js(`document.querySelector('.cfd-measure summary').click()`);
+  for (const [mode, index, input, expected] of [
+    ['probe', 0, '10,24,10', 'давление'],
+    ['flux', 1, '0,0,16,80,80,16', 'Расход 0.10368 м³/ч'],
+    ['flux', 1, '80,0,32,160,0,32,80,80,32', 'Расход -0.10368 м³/ч'],
+  ]) {
+    await js(`(() => {
+      const el = document.querySelectorAll('.cfd-measure input')[${index}];
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, '${input}');
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await js(`document.querySelector('[data-cfd="${mode}"]').click()`);
+    const measured = () => js(`document.querySelectorAll('.cfd-report').length === 2 &&
+      document.querySelector('.cfd-report').textContent.includes('${expected}')`);
+    for (let i = 0; i < 80 && !(await measured()); i++) await sleep(250);
+    if (!(await measured())) return fail('Не получен замер ' + mode + ' — ' +
+      await js(`document.querySelector('.cfd-report')?.textContent`));
+    if (!(await js(`document.querySelector('.cfd-report').getBoundingClientRect().bottom <=
+      document.querySelector('.cfd-menu').getBoundingClientRect().bottom + 1`))) {
+      return fail('Ответ на замер остался за пределами меню');
+    }
+  }
+  await shot('-measure');
+  await js(`document.querySelector('.cfd-measure summary').click()`);
   let solidPixels;
   for (const opacity of [100, 30]) {
     await js(`(() => {
@@ -109,7 +147,7 @@ module.exports = async function run({ win, app }) {
       el.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
     await sleep(500);
-    if (!(await js(`document.querySelector('.cfd-opacity').textContent.includes('${opacity} %')`))) {
+    if (!(await js(`document.querySelector('.cfd-opacity')?.textContent.includes('${opacity} %')`))) {
       return fail('Не изменилась прозрачность деталей');
     }
     const warm = colours(await shot('-opacity-' + opacity)).warm;
@@ -140,5 +178,55 @@ module.exports = async function run({ win, app }) {
     if (await js(`!!document.querySelector('.cfd-legend')`) === hidden) return fail('Легенда не следует за полем');
     const warm = colours(await shot(hidden ? '-hidden' : '-shown')).warm;
     if ((warm > solidPixels * 0.8) !== hidden) return fail('Не вернулась непрозрачность деталей');
+  }
+  for (const [mode, label] of [['source', 'по входу'], ['destination', 'по выходу']]) {
+    await js(`(() => {
+      const el = document.querySelector('[aria-label="Цвет линий тока"]');
+      el.value = '${mode}';
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await js(`document.querySelector('[data-cfd="lines"]').click()`);
+    const changed = () => js(`document.querySelector('.cfd-legend')?.textContent?.includes('${label}')`);
+    for (let i = 0; i < 120 && !(await changed()); i++) await sleep(250);
+    if (!(await changed())) return fail('Нет окраски ' + label);
+    await shot('-' + mode);
+  }
+  await js(`document.querySelector('[data-cfd="mesh"]').click()`);
+  const meshed = () => js(`document.querySelector('.cfd-legend')?.textContent?.includes('Сетка')`);
+  for (let i = 0; i < 360 && !(await meshed()); i++) await sleep(250);
+  if (!(await meshed())) return fail('Не появилась сетка ' + await js(`document.querySelector('.cfd-report')?.textContent`));
+  await sleep(700);
+  await shot('-mesh');
+  if (!(await hasReport())) return fail('После смены вида потерян отчёт расчёта');
+  if (!(await js(`document.querySelector('[data-cfd="lines"]') && document.querySelector('[aria-label="Порт"]').options.length === 3`))) {
+    return fail('После показа сетки потеряно поле или список портов');
+  }
+  // На сцене остались «каналы» и поле воздуха. Срез сервера нужен только для детали.
+  await js(`(() => {
+    const fetch = window.fetch;
+    window.fetch = async (path, opts) => {
+      const response = await fetch(path, opts);
+      if (String(path).endsWith('/section_scene')) {
+        window.cutParts = JSON.parse(opts.body).parts;
+        window.fetch = fetch;
+      }
+      return response;
+    };
+    document.querySelector('[data-plane="xy"]').click();
+  })()`);
+  for (let i = 0; i < 80 && !(await js('window.cutParts != null')); i++) await sleep(250);
+  const cut = await js('window.cutParts');
+  if (cut?.length !== 1 || cut[0] !== 'каналы') return fail('Состав CAD-среза ' + JSON.stringify(cut));
+  await sleep(300);
+  if (await js("!!document.querySelector('.deck-problem')")) return fail('Ошибка CAD-среза при показе CFD');
+  await js(`document.querySelector('[data-plane="xy"]').click()`);
+  for (const spread of [1, 0]) {
+    await js(`(() => {
+      const slider = document.querySelector('input[aria-label="разнесение деталей"]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(slider, '${spread}');
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitWindow((state) => state.hidden.includes(OVERLAY) === Boolean(spread));
+    if (await js("!!document.querySelector('.cfd-legend')") === Boolean(spread)) return fail('Поле при разнесении');
   }
 };

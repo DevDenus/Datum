@@ -4,10 +4,29 @@ units = "mm"
 
 [cfd]
 parts = ["корпус", "крышка", "каналы"]
-inlet = ["Y0", "Y1", "T", "LOW"]
-outlet = ["Y2", "Y3", "T", "LOW"]
 step = "CELL"
-flow = "FLOW"
 density = "RHO"
 viscosity = "NU"
 model = "laminar"
+
+[[cfd.ports]]
+name = "Приток"
+face = "-X"
+bounds = ["Y0", "Y1", "T", "LOW"]
+type = "flow"
+direction = "in"
+flow = "FLOW"
+
+[[cfd.ports]]
+name = "Выпуск"
+face = "+X"
+bounds = ["Y2", "Y3", "T", "LOW"]
+type = "opening"
+
+[[cfd.sections]]
+name = "Подъём"
+bounds = [0, 0, "LOW", 80, "W", "LOW"]
+
+[[cfd.sections]]
+name = "Спуск"
+bounds = [80, 0, "LOW", "L", "W", "LOW"]

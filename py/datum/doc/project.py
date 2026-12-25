@@ -1246,11 +1246,17 @@ class Project:
         # их назначение при обычной проверке, запускать OpenFOAM не требуется.
         cfd = self.manifest.get("cfd")
         if isinstance(cfd, dict):
-            for key in ("step", "flow", "fan_flow", "fan_pressure", "density", "viscosity", "inlet", "outlet"):
-                raw = cfd.get(key)
-                for ref in raw if isinstance(raw, list) else [raw]:
-                    if isinstance(ref, str) and ref in self.params:
-                        read.add(ref)
+            def references(item):
+                if isinstance(item, dict):
+                    for key, value in item.items():
+                        if key not in ("name", "type", "direction", "model", "momentum_scheme", "face", "parts"):
+                            references(value)
+                elif isinstance(item, list):
+                    for value in item:
+                        references(value)
+                elif isinstance(item, str) and item in self.params:
+                    read.add(item)
+            references(cfd)
         for name in list(read):
             read |= set(self.params.depends_on(name))
         return sorted(p.name for p in self.params

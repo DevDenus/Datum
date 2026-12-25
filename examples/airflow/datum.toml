@@ -4,14 +4,21 @@ units = "mm"
 
 [cfd]
 parts = ["корпус", "крышка", "перегородка"]
-inlet = ["Y0", "Y1", "Z0", "Z1"]
-outlet = ["Y0", "Y1", "Z0", "Z1"]
 step = "CELL"
-flow = "FLOW"
-# Для вентилятора в params/base.yaml замените FLOW содержимым params/fan.yaml,
-# а здесь замените flow двумя строками ниже.
-# fan_flow = "FAN_FLOW"
-# fan_pressure = "FAN_HEAD"
 density = "RHO"
 viscosity = "NU"
 model = "laminar"
+
+[[cfd.ports]]
+name = "Приток"
+face = "-X"
+bounds = ["Y0", "Y1", "Z0", "Z1"]
+type = "flow"
+direction = "in"
+flow = "FLOW"
+
+[[cfd.ports]]
+name = "Выпуск"
+face = "+X"
+bounds = ["Y0", "Y1", "Z0", "Z1"]
+type = "opening"

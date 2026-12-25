@@ -75,7 +75,7 @@ BASELINE: dict[str, dict] = {
     "print_log": dict(outcome="заметка", text="проба", part="крышка"),
     "sim_run": dict(mechanism="нет", scenario="нет"),
     "cfd_probe": dict(field="0" * 64),
-    "cfd_section": dict(field="0" * 64),
+    "cfd_section": dict(field="0" * 64, z=0.0),
     "cfd_flux": dict(field="0" * 64),
     "cfd_volume": dict(field="0" * 64),
     "sim_stress": dict(mechanism="нет", scenario="нет"),

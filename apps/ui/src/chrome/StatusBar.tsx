@@ -63,7 +63,8 @@ export function StatusBar() {
   }, [agent]);
   const contextNote = context ? contextLabel(context) : null;
 
-  const total = Object.values(parts).reduce((sum, p) => sum + p.tris, 0);
+  const cad = Object.values(parts).filter((part) => !part.cfdLegend);
+  const total = cad.reduce((sum, p) => sum + p.tris, 0);
   const unknowns = info?.params?.blocking_unknowns ?? [];
   const printer = info?.printer;
   const state = AGENT[agent];
@@ -94,7 +95,7 @@ export function StatusBar() {
         {projectName || "проект"} <ChevronDown size={13} />
       </button>
       <span className="status-item status-dim">
-        {Object.keys(parts).length} дет. · {total.toLocaleString("ru-RU")} треуг.
+        {cad.length} дет. · {total.toLocaleString("ru-RU")} треуг.
       </span>
       {draft && (
         <span className="status-item warn" title="Показана черновая сборка; проверки и выгрузка идут по точной">

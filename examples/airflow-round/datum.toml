@@ -1,0 +1,35 @@
+schema = 1
+name = "Цилиндрический корпус с двумя выходами"
+units = "mm"
+
+[cfd]
+parts = ["корпус", "полка"]
+step = "CELL"
+density = "RHO"
+viscosity = "NU"
+model = "laminar"
+
+[[cfd.ports]]
+name = "Вентилятор"
+type = "fan"
+direction = "in"
+face = "-X"
+bounds = [-10, 10, -10, 10]
+curve = [["Q0","HEAD"], ["QM","MID"], ["FREE","P0"]]
+
+[[cfd.ports]]
+name = "Верх"
+type = "opening"
+center = [72, 0, 9]
+normal = [1, 0, 0]
+size = [14, 14]
+
+[[cfd.ports]]
+name = "Низ"
+type = "opening"
+face = "+X"
+bounds = [-7, 7, -16, -2]
+
+[[cfd.sections]]
+name = "Над полкой"
+bounds = [48, -20, 0, 48, 20, 20]

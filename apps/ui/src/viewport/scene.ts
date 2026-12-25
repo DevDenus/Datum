@@ -34,6 +34,7 @@ export interface PartGeometry {
   digest: string;
   url: string;
   bbox: number[];
+  overlay?: boolean;
 }
 
 /** Образец — импортированная модель, показанная для сравнения, а не деталь. */
@@ -78,7 +79,7 @@ export class Viewport {
   private controls: OrbitControls;
   private plate: Plate;
   private parts = new Map<string, Loaded>();
-  private overlay: { name: string; opacity: number } | null = null;
+  private overlayOpacity = 1;
   private original = new WeakMap<THREE.Material, Pick<THREE.Material, "transparent" | "depthWrite" | "opacity">>();
   /**
    * Загрузки в полёте: деталь → отпечаток, который грузится. Раньше деталь
@@ -495,11 +496,11 @@ export class Viewport {
   }
 
   /** Просвечивать детали только на время показа поля внутри сборки. */
-  setOverlay(name: string, opacity: number): void {
-    if (!this.overlay && opacity === 1) return;
-    this.overlay = opacity < 1 ? { name, opacity } : null;
-    for (const [part, loaded] of this.parts) {
-      if (part !== name) this.applyOpacity(loaded.object, opacity);
+  setOverlay(opacity: number): void {
+    if (this.overlayOpacity === opacity) return;
+    this.overlayOpacity = opacity;
+    for (const loaded of this.parts.values()) {
+      if (!loaded.object.userData.overlay) this.applyOpacity(loaded.object, opacity);
     }
     this.invalidate();
   }
@@ -624,8 +625,9 @@ export class Viewport {
             disposeTree(previous.object);
           }
           object.name = part.name;
+          object.userData.overlay = part.overlay;
           object.visible = !this.hidden.has(part.name);
-          if (this.overlay && part.name !== this.overlay.name) this.applyOpacity(object, this.overlay.opacity);
+          if (this.overlayOpacity < 1 && !part.overlay) this.applyOpacity(object, this.overlayOpacity);
           object.traverse((node) => {
             if ((node as THREE.Mesh).isMesh) node.castShadow = true;
           });
@@ -1005,7 +1007,8 @@ export class Viewport {
         // крышка от позиции, которую человек уже проехал, не кладётся.
         const token = this.capToken;
         const at = this.sectionAt;
-        const wanted = [...this.parts.entries()].filter(([name]) => !this.hidden.has(name));
+        const wanted = [...this.parts.entries()].filter(([name, part]) =>
+          !part.object.userData.overlay && !this.hidden.has(name));
         if (!wanted.length) {
           this.clearCaps();
           this.onSectionProblem?.(null);
@@ -1238,7 +1241,7 @@ export class Viewport {
       this.camera,
     );
     const hits = this.raycaster.intersectObjects(
-      [...this.partRoot.children.filter((o) => o.visible && this.partRoot.visible), ...this.caps.children], true);
+      [...this.partRoot.children.filter((o) => o.visible && this.partRoot.visible && !o.userData.overlay), ...this.caps.children], true);
     const plane = this.sectionPlane ? clipPlane(this.sectionPlane, this.sectionAt) : null;
     const visible = hits.find((h) =>
       this.isCap(h.object) || !plane || plane.distanceToPoint(h.point) >= -1e-6);
@@ -1258,7 +1261,7 @@ export class Viewport {
     );
     // Луч three о видимости не знает: спрятанная деталь ловила бы клики.
     const hits = this.raycaster.intersectObjects(
-      [...this.partRoot.children.filter((o) => o.visible && this.partRoot.visible), ...this.caps.children], true);
+      [...this.partRoot.children.filter((o) => o.visible && this.partRoot.visible && !o.userData.overlay), ...this.caps.children], true);
     const plane = this.sectionPlane ? clipPlane(this.sectionPlane, this.sectionAt) : null;
     const visible = hits.find((h) =>
       this.isCap(h.object) || !plane || plane.distanceToPoint(h.point) >= -1e-6);

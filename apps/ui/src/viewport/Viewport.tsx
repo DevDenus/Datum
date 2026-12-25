@@ -31,7 +31,7 @@ import {
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Matrix4 } from "three";
 
-import { useDoc } from "../store/doc";
+import { cfdOverlay, useDoc } from "../store/doc";
 import { ghostVisible, moved, useUi } from "../store/ui";
 import { runOp } from "../transport/client";
 import { endpoint } from "../transport/endpoint";
@@ -44,7 +44,7 @@ import { AxisGizmo, ViewCube } from "./Orientation";
 import { readoutOf, WindowReporter } from "./report";
 import type { PlaneName, SceneSectionAnswer } from "./section";
 import { Viewport as Scene, type CameraListener } from "./scene";
-import { CFD_OVERLAY, CfdLauncher } from "./CfdLauncher";
+import { CfdLauncher } from "./CfdLauncher";
 import { SimLauncher } from "./SimLauncher";
 import { SimPlayer } from "./SimPlayer";
 import { heatColor } from "./sim";
@@ -80,9 +80,9 @@ export const TOOLS: { key: Tool; label: string; hint: string; key2: string; Icon
 const EDITS: Tool[] = ["move", "rotate"];
 
 /** Габарит всех деталей: пределы ползунка среза. */
-function contentBox(parts: Record<string, { bbox: number[] }>): number[] | null {
+function contentBox(parts: Record<string, { bbox: number[]; cfdLegend?: string[] }>): number[] | null {
   return Object.values(parts).reduce<number[] | null>((acc, part) => {
-    if (part.bbox.length !== 6) return acc;
+    if (part.cfdLegend || part.bbox.length !== 6) return acc;
     if (!acc) return [...part.bbox];
     for (let i = 0; i < 3; i += 1) acc[i] = Math.min(acc[i], part.bbox[i]);
     for (let i = 3; i < 6; i += 1) acc[i] = Math.max(acc[i], part.bbox[i]);
@@ -123,7 +123,10 @@ export function ViewportPanel() {
   const jointPoses = useUi((s) => s.joints);
   const checkRun = useDoc((s) => s.checks);
   const hidden = useUi((s) => s.hidden);
-  const cfdLegend = !hidden.includes(CFD_OVERLAY) && parts[CFD_OVERLAY]?.cfdLegend;
+  const displaced = moved({ spread, joints: jointPoses });
+  const overlay = cfdOverlay(parts);
+  const cfdLegend = overlay && !displaced && !hidden.includes(overlay.name) && overlay.cfdLegend;
+  const cfdColors = Object.entries(overlay?.cfdColors ?? {});
   const [opacity, setOpacity] = useState(22);
   const ghosts = useDoc((s) => s.ghosts);
   const ghostShown = useUi((s) => s.ghostShown);
@@ -147,10 +150,11 @@ export function ViewportPanel() {
     const doc = useDoc.getState();
     if (!scene || !reporter || !doc.project) return;
     const ui = useUi.getState();
+    const layer = cfdOverlay(doc.parts);
     reporter.update({
       selected: doc.selected,
       parts: Object.keys(doc.parts),
-      hidden: ui.hidden,
+      hidden: layer && moved(ui) && !ui.hidden.includes(layer.name) ? [...ui.hidden, layer.name] : ui.hidden,
       ghosts: doc.ghosts
         .filter((g) => ghostVisible(ui.ghostShown, g.name, g.used_by.length > 0))
         .map((g) => g.name),
@@ -304,6 +308,7 @@ export function ViewportPanel() {
         digest: p.digest,
         url: p.url,
         bbox: p.bbox,
+        overlay: !!p.cfdLegend,
       })),
     );
   }, [parts]);
@@ -323,11 +328,12 @@ export function ViewportPanel() {
   }, [build, ready]);
 
   useEffect(() => {
-    sceneRef.current?.setHidden(hidden);
-  }, [hidden]);
+    // Поле относится только к собранному положению. Выбор видимости сохраняется.
+    sceneRef.current?.setHidden(displaced && overlay ? [...hidden, overlay.name] : hidden);
+  }, [hidden, displaced, overlay]);
 
   useEffect(() => {
-    sceneRef.current?.setOverlay(CFD_OVERLAY, cfdLegend ? opacity / 100 : 1);
+    sceneRef.current?.setOverlay(cfdLegend ? opacity / 100 : 1);
   }, [cfdLegend, opacity, ready]);
 
   useEffect(() => {
@@ -374,7 +380,9 @@ export function ViewportPanel() {
   // каждое движение ползунка пересчитывать нечего.
   const offsets = useMemo(() => {
     const boxes: Record<string, number[]> = {};
-    for (const part of Object.values(parts)) boxes[part.name] = part.bbox;
+    for (const part of Object.values(parts)) {
+      if (!part.cfdLegend) boxes[part.name] = part.bbox;
+    }
     return explodeOffsets(
       assembly && assembly.order.length > 0
         ? { order: assembly.order, explode_gap: assembly.explode_gap, steps: assembly.steps }
@@ -417,7 +425,6 @@ export function ViewportPanel() {
   const lo = axis && box ? box[axis.lo] : 0;
   const hi = axis && box ? box[axis.hi] : 100;
   // Детали не на своих местах: разнесены или звено шарнира сдвинуто.
-  const displaced = moved({ spread, joints: jointPoses });
   const offHint = spread > 0 ? "при разнесённом виде" : "пока звено не в собранном положении";
   const orderHint =
     assembly && assembly.order.length > 0
@@ -429,7 +436,9 @@ export function ViewportPanel() {
       <canvas ref={canvasRef} className="viewport-canvas" />
       {cfdLegend && (
         <div className="vp-bar cfd-legend">
-          {cfdLegend[2]} · {cfdLegend[0]} <span /> {cfdLegend[1]}
+          {cfdLegend[2]} · {cfdColors.length > 0
+            ? cfdColors.map(([name, color]) => <b key={name}><i style={{ backgroundColor: color }} />{name}</b>)
+            : <>{cfdLegend[0]} <span /> {cfdLegend[1]}</>}
         </div>
       )}
 
@@ -481,7 +490,7 @@ export function ViewportPanel() {
         </button>
         <span className="vp-sep" />
         <SimLauncher />
-        <CfdLauncher opacity={opacity} setOpacity={setOpacity} />
+        <CfdLauncher opacity={opacity} setOpacity={setOpacity} displaced={displaced} />
       </div>
 
       {/* --------------------------------------------------------- замеры */}

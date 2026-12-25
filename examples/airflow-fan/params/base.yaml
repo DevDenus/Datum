@@ -1,0 +1,9 @@
+WIDTH: {value: 120, unit: mm, provenance: chosen, reason: сторона квадратной рамки}
+DEPTH: {value: 25, unit: mm, provenance: chosen, reason: толщина вентилятора вдоль потока}
+OPENING: {value: 96, unit: mm, provenance: chosen, reason: диаметр условного светового проёма}
+FLOW: {value: 60, unit: m3/h, provenance: chosen, reason: тестовый рабочий расход через установленный вентилятор}
+CELL: {unit: mm, provenance: derived, expr: "OPENING / 16"}
+RHO: {value: 1.2, unit: kg/m3, provenance: assumed, range: [1.15, 1.25], reason: комнатный воздух}
+NU: {value: 0.000015, unit: m2/s, provenance: assumed, range: [0.000014, 0.000016], reason: кинематическая вязкость}
+WINDOW_A_MAX: {unit: mm, provenance: derived, expr: "0.475 * WIDTH"}
+WINDOW_B_MIN: {unit: mm, provenance: derived, expr: "0.525 * WIDTH"}

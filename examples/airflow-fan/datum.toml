@@ -1,0 +1,31 @@
+schema = 1
+name = "Вентилятор с заданным расходом и два одинаковых выхода"
+units = "mm"
+
+[cfd]
+parts = ["вентилятор", "канал"]
+step = "CELL"
+density = "RHO"
+viscosity = "NU"
+model = "kOmegaSST"
+momentum_scheme = "upwind"
+
+[[cfd.ports]]
+name = "Приток"
+type = "flow"
+direction = "in"
+face = "-X"
+bounds = [0, "WIDTH", 0, "WIDTH"]
+flow = "FLOW"
+
+[[cfd.ports]]
+name = "Первое окно"
+type = "opening"
+face = "+X"
+bounds = [0, "WINDOW_A_MAX", 0, "WIDTH"]
+
+[[cfd.ports]]
+name = "Второе окно"
+type = "opening"
+face = "+X"
+bounds = ["WINDOW_B_MIN", "WIDTH", 0, "WIDTH"]

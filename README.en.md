@@ -196,7 +196,7 @@ feed, showing what you did and what the agent did.
 | `examples/arm` | a two-link arm on two servos: mechanism simulation, purchased parts, ballast |
 | `examples/dispenser` | a dispenser unit: analytics (leaf bending, spring force, buckling, tipping) and FEM |
 | `examples/gridfinity` | a divided bin and a baseplate for the 42 mm grid (`datum.std.gridfinity`) |
-| `examples/airflow`, `examples/airflow-3d` | [CPU airflow simulation in OpenFOAM](docs/cfd.md) with 3D streamlines and flow measurements through shelf openings. [Current limitations](docs/cfd.md#текущие-ограничения) |
+| `examples/airflow`, `airflow-3d`, `airflow-round`, `airflow-chambers`, `airflow-fan` | [CPU airflow simulation in OpenFOAM](docs/cfd.md) with automatic air volume extraction, multiple fans and outlets, mesh inspection and 3D streamlines. [Current limitations](docs/cfd.md#текущие-ограничения) |
 | `examples/sculpt` | a ball stand sculpted with a field: slope limit, surface pattern, draft mode |
 | `examples/spool` | a spool stand: 168 grooves in one pipeline |
 

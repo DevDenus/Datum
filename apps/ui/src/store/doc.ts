@@ -46,8 +46,12 @@ export function parseNotice(event: Record<string, unknown>): SimNotice | null {
 }
 
 export interface PartView {
+  cfdStamp?: string;
   cfdField?: string;
+  cfdSummary?: string;
   cfdLegend?: string[];
+  cfdPorts?: string[];
+  cfdColors?: Record<string, string>;
   name: string;
   digest: string;
   url: string;
@@ -60,6 +64,10 @@ export interface PartView {
   bodies?: number;
   /** Собрана черновиком (`draft()`): для глаза, не для чисел. */
   draft?: boolean;
+}
+
+export function cfdOverlay(parts: Record<string, PartView>): PartView | undefined {
+  return Object.values(parts).find((part) => part.cfdLegend);
 }
 
 /** Положение детали на столе (placement.yaml) и ось её поворота. */
@@ -101,6 +109,7 @@ export interface PartBuildEntry {
 }
 
 interface BuildResponse {
+  stamp?: string;
   ok: boolean;
   parts: Record<string, PartBuildEntry>;
   report: string;
@@ -558,11 +567,24 @@ export const useDoc = create<DocState>((set, get) => ({
       return;
     }
     if (event.t === "geom.updated") {
-      // После переподключения может прийти поле от прежней версии проекта.
-      const stamp = get().info?.stamp;
-      if (event.cfd_stamp && stamp && event.cfd_stamp !== stamp) return;
+      // Может прийти старое поле при переподключении или новое раньше
+      // doc.changed. Правку заметки наблюдатель вообще не рассылает.
+      const cfdStamp = typeof event.cfd_stamp === "string" ? event.cfd_stamp : undefined;
+      if (cfdStamp) {
+        const t = ticket("cfd");
+        const project = get().project;
+        if (cfdStamp !== get().info?.stamp) {
+          void refreshIfChanged().then(() => {
+            if (isCurrent("cfd", t) && get().project === project && cfdStamp === get().info?.stamp) {
+              get().applyEvent(event);
+            }
+          });
+          return;
+        }
+      }
       const part = String(event.part ?? "");
       if (!part) return;
+      const field = typeof event.cfd_field === "string" ? event.cfd_field : undefined;
       set((state) => ({
         parts: {
           ...state.parts,
@@ -577,7 +599,14 @@ export const useDoc = create<DocState>((set, get) => ({
             volumeMm3: Number(event.volume_mm3 ?? 0),
             bodies: Number(event.bodies ?? 0),
             draft: Boolean(event.draft),
-            cfdField: typeof event.cfd_field === "string" ? event.cfd_field : undefined,
+            cfdStamp,
+            cfdField: field,
+            cfdSummary: typeof event.cfd_summary === "string" ? event.cfd_summary
+              : field && field === state.parts[part]?.cfdField ? state.parts[part]?.cfdSummary : undefined,
+            cfdPorts: Array.isArray(event.cfd_ports) ? event.cfd_ports.map(String) : undefined,
+            cfdColors: event.cfd_colors && typeof event.cfd_colors === "object"
+              ? Object.fromEntries(Object.entries(event.cfd_colors).filter(([, v]) => /^#[a-f0-9]{6}$/i.test(String(v))))
+              : undefined,
             cfdLegend: Array.isArray(event.cfd_legend) ? event.cfd_legend.map(String) : undefined,
           },
         },
@@ -978,7 +1007,8 @@ export const useDoc = create<DocState>((set, get) => ({
           parts: result.error
             ? state.parts
             : Object.fromEntries(
-                Object.entries(state.parts).filter(([name]) => built[name]?.ok),
+                Object.entries(state.parts).filter(([name, part]) =>
+                  part.cfdLegend ? part.cfdStamp && part.cfdStamp === result.stamp : built[name]?.ok),
               ),
         }));
         get().setProblem("build", result.error ?? null);

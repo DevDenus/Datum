@@ -1,33 +1,63 @@
-"""Поле хранится в кеше. При чтении сверяем и отпечаток, и актуальность задачи."""
+"""Поле, топология polyMesh и замеры без повторного запуска решателя."""
 
 from __future__ import annotations
 
+from dataclasses import asdict, fields
 import hashlib
+from io import BytesIO
 import json
 import re
 
 import numpy as np
 
 from datum.doc.project import Project
-from .domain import Domain, prepare
+from .domain import Domain, prepare, section_frame
+from .mesh import Mesh
 
 
 def _fingerprint(d: Domain) -> str:
-    h = hashlib.sha256(d.air.tobytes())
-    h.update(json.dumps([d.air.shape, d.origin.tolist(), d.step, d.flow,
-                         d.rho, d.nu, d.model, d.fan_pa]).encode("ascii"))
+    h = hashlib.sha256(b"snappy-v1")
+    if d.momentum_scheme != "linearUpwind":
+        h.update(d.momentum_scheme.encode("ascii"))
+    if d.model == "kOmegaSST" and any(p.kind == "fan" and p.direction == "in" for p in d.ports):
+        # У старых полей SST турбулентность на входе зависела от свободного расхода.
+        h.update(b"fan-inlet-velocity")
+    h.update(json.dumps([d.step, d.rho, d.nu, d.model, d.sections, [asdict(p) for p in d.ports]],
+                        sort_keys=True).encode())
+    # Порядок треугольников после булевых операций может отличаться между процессами.
+    tri = np.round(d.surface.triangles, 7)
+    tri[tri == 0] = 0
+    start = np.lexsort(tri.transpose(2, 0, 1))[..., 0]
+    tri = tri[np.arange(len(tri))[:, None], (start[:, None] + np.arange(3)) % 3]
+    rows = np.column_stack((d.patch, tri.reshape(len(tri), 9)))
+    h.update(rows[np.lexsort(rows.T)].tobytes())
     return h.hexdigest()
 
 
-def save(project: Project, d: Domain, result: dict, step_override: float) -> str:
-    fields = np.column_stack((result["velocity"], result["pressure"], result["faces"]))
-    meta = dict(fingerprint=_fingerprint(d), step_override=step_override,
+def check_budget(project: Project, size: int) -> None:
+    limit = project.cache.budget_mb
+    if size > limit * 1048576:
+        need = (size + 1048575) // 1048576
+        raise ValueError(f"Для результата CFD нужно минимум {need} МБ, бюджет кеша {limit} МБ. "
+                         "Увеличьте cache.budget_mb или выберите более крупную сетку")
+
+
+def save(project: Project, d: Domain, result: dict, step_override: float, *, preview_bytes: int = 0) -> str:
+    meta = dict(fingerprint=_fingerprint(d), step_override=step_override, attempts=result["attempts"],
                 version=result["version"], ranks=result["ranks"])
-    data = json.dumps(meta).encode("ascii") + b"\n" + fields.astype("<f8").tobytes()
-    return project.cache.put_blob(data, "cfd", kind="sim", meta=meta)
+    buf = BytesIO()
+    mesh = result["mesh"]
+    np.savez(buf, **{f.name: getattr(mesh, f.name) for f in fields(Mesh)},
+             phi=result["phi"], velocity=result["velocity"], pressure=result["pressure"])
+    data = json.dumps(meta).encode("ascii") + b"\n" + buf.getvalue()
+    check_budget(project, len(data) + preview_bytes)
+    digest = project.cache.put_blob(data, "cfd", kind="sim", meta=meta)
+    if not preview_bytes and project.cache.over_budget():
+        project.cache.gc(keep=((digest, "cfd"),))
+    return digest
 
 
-def load(project: Project, digest: str) -> tuple[Domain, np.ndarray]:
+def load(project: Project, digest: str) -> tuple[Domain, dict]:
     if not re.fullmatch("[0-9a-f]{64}", digest):
         raise ValueError("Нужен отпечаток поля из cfd_run (64 символа)")
     data = project.cache.get_blob(digest, "cfd")
@@ -38,39 +68,51 @@ def load(project: Project, digest: str) -> tuple[Domain, np.ndarray]:
     d = prepare(project, meta["step_override"])
     if meta["fingerprint"] != _fingerprint(d):
         raise ValueError("Изменились геометрия или условия. Поле устарело, повторите cfd_run")
-    return d, np.frombuffer(body, dtype="<f8").reshape(int(d.air.sum()), 7)
+    with np.load(BytesIO(body), allow_pickle=False) as arrays:
+        mesh = Mesh(**{f.name: arrays[f.name] for f in fields(Mesh)})
+        if not meta.get("attempts"):
+            raise ValueError("Нет отчёта о сетке. Повторите cfd_run")
+        return d, dict(mesh=mesh, phi=arrays["phi"], velocity=arrays["velocity"],
+                       pressure=arrays["pressure"], attempts=meta["attempts"])
 
 
-def cell(d: Domain, point: list[float]) -> tuple[int, int, int]:
-    if len(point) != 3:
-        raise ValueError("Нужны три координаты в мм")
-    pos = (np.array(point) - d.origin) / d.step
-    if not ((pos >= 0) & (pos < d.air.shape)).all():
+def cell(mesh: Mesh, point: list[float]) -> int:
+    """Разбиваем кандидатов на тетраэдры от центра к треугольникам граней."""
+    if len(point) != 3 or not np.isfinite(point).all():
+        raise ValueError("Нужны три конечные координаты в мм")
+    if (point < mesh.points.min(0)).any() or (point > mesh.points.max(0)).any():
         raise ValueError("Координата вне расчётной области")
-    return tuple(int(i) for i in pos)
+    # Любая точка ячейки лежит в пределах её ограничивающего параллелепипеда.
+    lo = np.minimum.reduceat(mesh.points[mesh.nodes], mesh.offsets[:-1])
+    hi = np.maximum.reduceat(mesh.points[mesh.nodes], mesh.offsets[:-1])
+    starts, faces = mesh.incidence
+    candidates = np.flatnonzero(((point >= np.minimum.reduceat(lo[faces], starts[:-1])) &
+                                 (point <= np.maximum.reduceat(hi[faces], starts[:-1]))).all(axis=1))
+    for i in candidates:
+        center = mesh.centers[i]
+        for j in mesh.cell_faces(i):
+            v = mesh.polygon(j) - center
+            for a, b in zip(v, np.roll(v, -1, axis=0)):
+                mat = np.column_stack((a, b, mesh.fc[j]-center))
+                if abs(np.linalg.det(mat)) < 1e-16:
+                    continue
+                x = np.linalg.solve(mat, point-center)
+                if min(x) >= -1e-7 and x.sum() <= 1+1e-7:
+                    return int(i)
+    raise ValueError("Точка внутри твёрдой детали или вне сетки воздуха")
 
 
-def flux(d: Domain, data: np.ndarray, bounds: list[float]) -> dict:
-    """Интеграл phi через прямоугольник на внутренних гранях, нормаль вдоль +оси."""
-    if len(bounds) != 6:
-        raise ValueError("Для расхода нужны две точки x0,y0,z0,x1,y1,z1 в мм")
-    pos = (np.array(bounds).reshape(2, 3) - d.origin) / d.step
-    if not ((pos >= 0) & (pos <= d.air.shape)).all() or not np.allclose(pos, pos.round(), rtol=0, atol=1e-6):
-        raise ValueError("Границы сечения должны совпадать с сеткой и лежать в корпусе")
-    lo, hi = pos.round().astype(int)
-    flat = np.flatnonzero(lo == hi)
-    if len(flat) != 1 or (lo > hi).any():
-        raise ValueError("Нужен прямоугольник с постоянной X, Y или Z и возрастающими координатами")
-    axis = int(flat[0])
-    if not 0 < lo[axis] < d.air.shape[axis]:
-        raise ValueError("Выберите внутреннюю плоскость сетки")
-    lo[axis] -= 1
-    idx = np.argwhere(d.air)
-    select = ((idx >= lo) & (idx < hi)).all(axis=1)
-    cells = idx[select]
-    cells[:, axis] += 1
-    values = data[select, 4+axis][d.air[tuple(cells.T)]]
-    if not len(values):
+def flux(mesh: Mesh, phi: np.ndarray, bounds: list[float]) -> dict:
+    """Консервативный ступенчатый разрез по граням между центрами с двух сторон плоскости."""
+    origin, axes, sizes, normal, axis = section_frame(bounds)
+    x = (mesh.centers-origin) @ normal < 0
+    ids = np.flatnonzero((mesh.other >= 0) & (x[mesh.owner] != x[mesh.other.clip(min=0)]))
+    uv = (mesh.fc[ids]-origin) @ axes.T
+    ids = ids[((uv >= 0) & (uv < sizes)).all(axis=1)]
+    if not len(ids):
         raise ValueError("В сечении нет открытых граней между ячейками воздуха")
-    return dict(axis="XYZ"[axis], area_mm2=len(values)*d.step**2, net_m3h=float(values.sum()),
-                positive_m3h=float(values[values > 0].sum()), negative_m3h=float(values[values < 0].sum()))
+    sign = np.where(x[mesh.owner[ids]], 1, -1)
+    values = phi[ids]*sign
+    return dict(axis=axis, normal=normal.tolist(), area_mm2=float((mesh.areas[ids] @ normal) @ sign),
+                net_m3h=float(values.sum()), positive_m3h=float(values[values > 0].sum()),
+                negative_m3h=float(values[values < 0].sum()))

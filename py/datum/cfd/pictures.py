@@ -1,4 +1,4 @@
-"""Срез XY и стрелки в окне из тех же ячеек, что и измерения."""
+"""Сечения произвольной ориентации и границы расчётной сетки."""
 
 from io import BytesIO
 
@@ -19,83 +19,142 @@ def _colors(t: np.ndarray) -> np.ndarray:
                      for col in PALETTE.T], axis=-1).astype(np.uint8)
 
 
-def section(d: Domain, velocity: np.ndarray, pressure: np.ndarray, layer: int,
-            field: str) -> tuple[bytes, bytes, dict]:
-    """Цвет — модуль трёхмерной скорости или давление. Стрелки — направление в XY."""
-    mask = d.air[:, :, layer]
-    nx, ny = mask.shape
-    if not mask.any():
-        raise ValueError("На этом срезе нет воздуха")
-    rows = np.nonzero(d.air)[2] == layer
-    values = pressure if field == "pressure" else np.linalg.norm(velocity, axis=1)
-    lo = float(values.min()) if field == "pressure" else 0.0
+def _polygons(mesh, normal, offset):
+    """Пересечение реальных рёбер polyMesh с плоскостью, по многоугольнику на ячейку."""
+    dist = mesh.points @ normal - offset
+    dist[abs(dist) < 1e-7] = 0
+    a = mesh.nodes
+    b = np.roll(a, -1)
+    b[mesh.offsets[1:]-1] = a[mesh.offsets[:-1]]
+    cross = (dist[a] < 0) != (dist[b] < 0)
+    faces = np.searchsorted(mesh.offsets[1:], np.flatnonzero(cross), side="right")
+    a, b = a[cross], b[cross]
+    t = dist[a]/(dist[a]-dist[b])
+    points = mesh.points[a] + (mesh.points[b]-mesh.points[a])*t[:, None]
+    neighbors = mesh.other[faces]
+    ids = np.r_[mesh.owner[faces], neighbors[neighbors >= 0]]
+    points = np.vstack((points, points[neighbors >= 0]))
+    order = ids.argsort()
+    ids, points = ids[order], points[order]
+    for start, end in zip(np.r_[0, np.flatnonzero(np.diff(ids))+1], np.r_[np.flatnonzero(np.diff(ids))+1, len(ids)]):
+        p = np.unique(points[start:end].round(7), axis=0)
+        if len(p) >= 3:
+            yield int(ids[start]), p
+
+
+def section(d: Domain, data: dict, offset: float, field: str, normal=None):
+    if normal is None:
+        normal = [0., 0., 1.]
+    n = np.asarray(normal, dtype=float)
+    if n.shape != (3,) or not 1e-10 < np.linalg.norm(n) < 1e10 or not np.isfinite(offset):
+        raise ValueError("Для среза нужны ненулевая нормаль XYZ и конечное смещение в мм")
+    n /= np.linalg.norm(n)
+    u = np.eye(3)[np.argmin(abs(n))]
+    u = (u - n*(u @ n))/np.linalg.norm(u - n*(u @ n))
+    basis = np.stack((u, np.cross(n, u))).T
+    values = data["pressure"] if field == "pressure" else np.linalg.norm(data["velocity"], axis=1)
+    lo = float(values.min()) if field == "pressure" else 0.
     hi = float(values.max())
-    color = _colors((values[rows] - lo) / max(hi - lo, 1e-15))
-    rgb = np.full((nx, ny, 3), (65, 72, 86), dtype=np.uint8)
-    rgb[mask] = color
-    scale = min(1050/nx, 620/ny)
-    w, h = max(1, round(nx*scale)), max(1, round(ny*scale))
-    left, top = 60 + (1050-w)//2, 128
-    z = d.origin[2] + (layer + 0.5)*d.step
-    image = Image.new("RGB", (1320, max(84, h) + 248), BACKGROUND)
-    image.paste(Image.fromarray(rgb[:, ::-1].transpose(1, 0, 2)).resize(
-        (w, h), Image.Resampling.NEAREST), (left, top))
+    label, unit = ("Давление", "Па") if field == "pressure" else ("Скорость", "м/с")
+    caption = f"Z = {offset:g} мм" if np.allclose(n, [0, 0, 1]) else f"n = {n.round(2)}, d = {offset:g} мм"
+    if d.momentum_scheme == "upwind":
+        caption += " · upwind"
+    polygons = []
+    ids = []
+    for i, points in _polygons(data["mesh"], n, offset):
+        xy = points @ basis
+        x, y = (xy - xy.mean(0)).T
+        polygons.append(xy[np.argsort(np.arctan2(y, x))])
+        ids.append(i)
+    if not ids:
+        raise ValueError("На этом срезе нет воздуха")
+    colors = _colors((values[ids]-lo)/max(hi-lo, 1e-15))
+    pts = np.vstack(polygons)
+    origin = pts.min(0)
+    scale = min(1050/max(np.ptp(pts[:, 0]), 1e-8), 620/max(np.ptp(pts[:, 1]), 1e-8))
+    w, h = np.maximum(1, np.ceil(np.ptp(pts, axis=0)*scale).astype(int))
+    left, top = 60+(1050-w)//2, 128
+    image = Image.new("RGB", (1320, int(max(84, h)+248)), BACKGROUND)
     draw = ImageDraw.Draw(image)
-    label = "Давление относительно выхода" if field == "pressure" else "Скорость воздуха"
-    unit = "Па" if field == "pressure" else "м/с"
-    draw.text((54, 24), label, font=_font(34), fill="white")
-    flow_label = "своб. расход" if d.fan_pa is not None else "задано"
-    draw.text((56, 76), f"Срез XY    /    Z = {z:g} мм    /    шаг {d.step:g} мм    /    "
-              f"{flow_label} {d.flow:g} м³/ч    /    {d.model}", font=_font(21), fill=TEXT)
+    draw.text((54, 24), label+" воздуха", font=_font(34), fill="white")
+    draw.text((56, 76), f"{caption}    /    {d.model}", font=_font(21), fill=TEXT)
     draw.text((1260, 40), "DATUM   /   CFD", font=_font(20), fill=(109, 211, 199), anchor="ra")
-    bar_h = max(84, h)
-    bar = _colors(np.linspace(1, 0, bar_h)[:, None])
-    image.paste(Image.fromarray(bar).resize((20, bar_h)), (1140, top))
+    bar_h = int(max(84, h))
+    image.paste(Image.fromarray(_colors(np.linspace(1, 0, bar_h)[:, None])).resize((20, bar_h)), (1140, top))
     for f in np.linspace(0, 1, 5):
         draw.text((1174, top+f*bar_h), f"{hi-f*(hi-lo):.4g}", fill=TEXT, font=_font(17), anchor="lm")
     draw.text((1140, top-32), unit, font=_font(18), fill=TEXT)
-    draw.text((56, top+bar_h+23), "X →     Y ↑      Стрелки показывают направление потока в плоскости среза.",
-              fill=TEXT, font=_font(20))
-    draw.text((56, top+bar_h+63), "Серый — материал корпуса.   Цветовая шкала общая для всего объёма.",
-              fill=DIM, font=_font(18))
+    draw.text((56, top+bar_h+24), "Стрелки показывают направление потока в плоскости среза. "
+              "Шкала общая для всего объёма.", fill=DIM, font=_font(18))
 
-    # Квадраты с цветом в вершинах. Стрелка чуть выше плоскости, чтобы не мерцала.
-    cells = np.argwhere(mask)
-    corners = np.array([[0, 0], [1, 0], [1, 1], [0, 1]])
-    squares = (cells[:, None, :] + corners).reshape(-1, 2)
-    vertices = np.column_stack((squares, np.full(len(squares), layer + 0.5)))
-    triangles = (np.arange(len(cells))[:, None, None] * 4 +
-                 np.array([[0, 1, 2], [0, 2, 3]])).reshape(-1, 3)
-    stride = max(1, round(34/scale))
-    unit_arrow = np.array([[-0.40, -0.045], [0.08, -0.045], [0.08, -0.16], [0.43, 0],
-                           [0.08, 0.16], [0.08, 0.045], [-0.40, 0.045]])
-    arrows = []
-    samples = (cells % stride == stride//2).all(axis=1)
-    for (x, y), vec in zip(cells[samples], velocity[rows, :2][samples]):
-        speed = float(np.linalg.norm(vec))
-        if speed < d.speed * 0.01:
+    def pixels(poly):
+        return [tuple(x) for x in ((poly-origin)*[scale, -scale]+[left, top+h])]
+
+    vertices, triangles, rgb, arrows = [], [], [], []
+    count = 0
+    occupied = set()
+    for poly, i, color in zip(polygons, ids, colors):
+        draw.polygon(pixels(poly), fill=tuple(color))
+        vertices.append(poly @ basis.T + n*offset)
+        rgb.append(np.tile(color, (len(poly), 1)))
+        k = np.arange(1, len(poly)-1)
+        triangles.append(np.column_stack((k*0, k, k+1))+count)
+        count += len(poly)
+        v = data["velocity"][i] @ basis
+        mid = poly.mean(0)
+        block = tuple(np.floor((mid-origin)*scale/32))
+        if block in occupied or np.linalg.norm(v) < 1e-9:
             continue
-        a, b = vec / speed
-        points = unit_arrow @ np.array([[a, b], [-b, a]]) * stride + [x+0.5, y+0.5]
-        if (points.min(axis=0) < 0).any() or (points.max(axis=0) >= [nx, ny]).any():
-            continue
-        shaft = np.linspace(points[0], points[3], 2*stride + 1)
-        if not mask[tuple(np.vstack((points, shaft)).astype(int).T)].all():
-            continue
-        draw.polygon([tuple(p) for p in (points * [w/nx, -h/ny] + [left, top+h])],
-                     fill="white", outline=(18, 30, 43))
-        arrows.append(points)
-    colors = color.repeat(4, axis=0)
-    if arrows:
-        pts = np.vstack(arrows)
-        idx = len(vertices) + np.arange(len(arrows))[:, None, None] * 7
-        triangles = np.vstack((triangles, (idx + [[0, 1, 5], [0, 5, 6], [2, 3, 4]]).reshape(-1, 3)))
-        vertices = np.vstack((vertices, np.column_stack((pts, np.full(len(pts), layer + 0.53)))))
-        colors = np.vstack((colors, np.full((len(pts), 3), 255)))
-    vertices = d.origin + vertices*d.step
-    blob = mesh_to_glb(vertices, triangles, name=NAME, vertex_colors=colors)
+        occupied.add(block)
+        a, b = v/np.linalg.norm(v)
+        arrow = np.array([[-.45,-.05],[.08,-.05],[.08,-.18],[.46,0],
+                          [.08,.18],[.08,.05],[-.45,.05]])
+        size = min(28/scale, 2*np.ptp(poly, axis=0).max())
+        arrows.append(mid + size*arrow @ np.array([[a,b],[-b,a]]))
+    for arrow in arrows:
+        draw.polygon(pixels(arrow), fill="white", outline=(18,30,43))
+        vertices.append(arrow @ basis.T + n*(offset+.01*d.step))
+        triangles.append(count+np.array([[0,1,5],[0,5,6],[2,3,4]]))
+        rgb.append(np.full((7,3), 255))
+        count += 7
+    v, f = np.vstack(vertices), np.vstack(triangles)
+    blob = mesh_to_glb(v, f, name=NAME, vertex_colors=np.vstack(rgb))
     png = BytesIO()
     image.save(png, "PNG")
-    return png.getvalue(), blob, dict(tris=len(triangles), verts=len(vertices),
-                                     cfd_legend=[f"{lo:.3g}", f"{hi:.3g} {unit}", f"Z = {z:g} мм"],
-                                     bbox=[*vertices.min(axis=0), *vertices.max(axis=0)])
+    return png.getvalue(), blob, dict(tris=len(f), verts=len(v),
+                                     cfd_legend=[f"{lo:.3g}", f"{hi:.3g} {unit}", caption],
+                                     bbox=[*v.min(axis=0), *v.max(axis=0)])
+
+
+def mesh_picture(mesh, bad_cells: np.ndarray, quality: dict):
+    """Границы сетки и клетки из диагностических наборов checkMesh."""
+    from datum.viz.render import render_views
+
+    bad = np.isin(mesh.owner, bad_cells) | np.isin(mesh.other, bad_cells)
+    ids = np.flatnonzero((mesh.other < 0) | bad)
+    if len(bad_cells):
+        ids = np.flatnonzero(bad)
+    if not len(ids):
+        raise ValueError("Не удалось отобразить сетку")
+    lengths = np.diff(mesh.offsets)[ids]
+    face = np.repeat(ids, lengths)
+    k = np.arange(len(face))-np.repeat(np.cumsum(lengths)-lengths, lengths)
+    a = mesh.points[mesh.nodes[mesh.offsets[face]+k]]
+    b = mesh.points[mesh.nodes[mesh.offsets[face]+(k+1)%np.diff(mesh.offsets)[face]]]
+    c = mesh.fc[face]
+    v = np.stack((c, .94*a+.06*c, .94*b+.06*c), axis=1).reshape(-1, 3)
+    f = np.arange(len(v)).reshape(-1, 3)
+    rgb = np.tile([92,170,215], (len(f),1))
+    rgb[mesh.other[face] < -1] = [86,221,158]
+    for i in quality.get("bad_ports", []):
+        rgb[mesh.other[face] == -2-i] = [255,98,63]
+    rgb[bad[face]] = [255,98,63]
+    title = f"Сетка · {quality['cells']} ячеек"
+    colors = {"Стенки":"#5caad7", "Порты":"#56dd9e", "Проблемы":"#ff623f"}
+    if len(bad_cells):
+        title = f"Проблемные ячейки · {len(bad_cells)}"
+    png = render_views(v, f, title=title, tile=640, views=("изометрия", "спереди"),
+                       style="render", face_colors=rgb, legend=tuple(colors.items()))
+    return png, mesh_to_glb(v, f, name=NAME, vertex_colors=rgb.repeat(3, axis=0)), dict(
+        tris=len(f), verts=len(v), cfd_legend=["", "", title], cfd_colors=colors,
+        bbox=[*v.min(axis=0), *v.max(axis=0)])

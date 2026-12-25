@@ -1,4 +1,4 @@
-"""Объёмное поле. Линии тока по потокам phi на гранях, стрелки по U в центрах."""
+"""Линии тока по нормальным потокам OpenFOAM и векторы в ячейках polyMesh."""
 
 from __future__ import annotations
 
@@ -9,94 +9,130 @@ import numpy as np
 from datum.io.glb import mesh_to_glb
 from datum.viz.render import render_views
 from .domain import Domain
+from .mesh import Mesh
 from .pictures import NAME, _colors
 from .results import cell
 
 
-def _normal_flux(d: Domain, faces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Два значения на ось в ячейке. На стенках нормальный поток равен нулю."""
-    plus = np.zeros((*d.air.shape, 3))
-    plus[d.air] = faces
-    minus = np.zeros_like(plus)
-    for axis in range(3):
-        a = np.moveaxis(plus[..., axis], axis, 0)
-        b = np.moveaxis(minus[..., axis], axis, 0)
-        b[1:] = a[:-1]
-    # Кеш содержит внутренние грани. На торцевом окне шестую грань
-    # восстанавливаем из пяти остальных по неразрывности в данной ячейке.
-    minus[0, :, :, 0] = (plus[0] - minus[0]).sum(axis=-1)
-    plus[-1, :, :, 0] = (minus[-1] - plus[-1]).sum(axis=-1)
-    return minus, plus
+def _trace(mesh: Mesh, phi: np.ndarray, start: np.ndarray, index: int, limit: int):
+    """Восстанавливаем вектор по нормалям, вес грани обратно пропорционален расстоянию.
 
-
-def _trace(air: np.ndarray, minus: np.ndarray, plus: np.ndarray, seed: np.ndarray,
-           limit: int) -> tuple[np.ndarray, np.ndarray, str]:
-    """В координатах сетки. Каждая компонента линейна между двумя гранями.
-
-    Решаем dx/dt = a + (b-a)*x отдельно по осям. До первого пересечения
-    грани кривая целиком внутри текущей ячейки. Общий множитель времени
-    для всех осей одинаков, для формы линии он не нужен.
+    На паре параллельных граней получаем линейную интерполяцию. Ближе к границе
+    преобладает её phi. Переход в соседнюю ячейку разрешён только по потоку.
     """
-    idx = np.floor(seed).astype(int)
-    local = seed - idx
-    points = [seed]
-    cells = []
-    end = "limit"
+    path, cells = [start], []
+    point = start
     for _ in range(limit):
-        key = tuple(idx)
-        a, b = minus[key], plus[key]
-        slopes = b - a
-        velocity = a + slopes*local
-        crossing = math.inf
-        for axis in range(3):
-            v = velocity[axis]
-            target = b[axis] if v > 0 else a[axis]
-            if v*target <= 0:
-                continue
-            delta = (1 if v > 0 else 0) - local[axis]
-            t = (math.log(target/v)/slopes[axis] if abs(slopes[axis]) > abs(v)*1e-9
-                 else delta/v)
-            if t < crossing:
-                crossing, side, sign = max(0.0, t), axis, 1 if v > 0 else -1
-        if not math.isfinite(crossing):
-            end = "stagnation"
-            break
-        for axis in range(3):
-            s = slopes[axis]
-            if velocity[axis] != 0:
-                local[axis] += velocity[axis] * (math.expm1(s*crossing)/s if s else crossing)
-        local = np.clip(local, 0, 1)
-        local[side] = 1 if sign > 0 else 0
-        nxt = idx + local
-        if np.linalg.norm(nxt - points[-1]) > 1e-8:
-            points.append(nxt)
-            cells.append(key)
-        idx[side] += sign
-        local[side] = 0 if sign > 0 else 1
-        if not 0 <= idx[side] < air.shape[side]:
-            end = "outlet" if side == 0 and sign > 0 else "inlet"
-            break
-        if not air[tuple(idx)]:
-            raise ValueError("Линия тока пересекла стенку. Проверьте потоки на гранях")
-    return np.asarray(points), np.asarray(cells, dtype=int), end
+        ids = mesh.cell_faces(index)
+        sign = np.where(mesh.owner[ids] == index, 1, -1)
+        areas = mesh.areas[ids]*sign[:, None]
+        magnitude = np.linalg.norm(areas, axis=1)
+        normals = areas/magnitude[:, None]
+        fc = mesh.fc[ids]
+        flow = phi[ids]*sign
+        center = mesh.centers[index]
+        span = np.einsum("ij,ij->i", fc-center, normals)
+        step = float(span.max())*.8
+        eps = 1e-6 * step
+
+        # От центра каждой грани к её рёбрам. Одна сторона крупной ячейки
+        # может состоять из нескольких граней, ведущих к разным соседям.
+        lengths = mesh.offsets[ids+1] - mesh.offsets[ids]
+        ends = lengths.cumsum()
+        face = np.repeat(np.arange(len(ids)), lengths)
+        local = np.arange(len(face)) - (ends-lengths)[face]
+        nodes = mesh.nodes[mesh.offsets[ids[face]] + local]
+        a = mesh.points[nodes] - fc[face]
+        b = np.roll(a, -1, axis=0)
+        b[ends-1] = a[ends-lengths]
+        planes = np.cross(a, b)
+        det = np.einsum("ij,ij->i", planes, planes)
+        # Барицентрические координаты без деления на площадь узких треугольников.
+        da = np.cross(b, planes)
+        db = np.cross(planes, a)
+        planes *= sign[face, None]
+
+        def crossing(ray):
+            # Пересечение луча с треугольником, лежащим на выходе из ячейки.
+            delta = point - fc[face]
+            denom = planes @ ray
+            t = -np.einsum("ij,ij->i", delta, planes) / np.where(denom > 0, denom, 1)
+            q = delta + t[:, None]*ray
+            x = np.einsum("ij,ij->i", q, da)
+            y = np.einsum("ij,ij->i", q, db)
+            tol = 1e-8 * det
+            valid = ((denom > 0) & (t >= -eps) & (x >= -tol) & (y >= -tol) & (x+y <= det+tol))
+            t[~valid] = np.inf
+            i = t.argmin()
+            return face[i], max(t[i], 0.)
+
+        def direction(x):
+            gaps = np.einsum("ij,ij->i", fc-x, normals).clip(min=eps)
+            weighted = normals.T/gaps
+            u = np.linalg.solve(weighted @ areas, weighted @ flow)
+            return u / max(np.linalg.norm(u), 1e-20)
+
+        for _sub in range(32):
+            u = direction(point)
+            if np.linalg.norm(u) < .1:
+                return np.array(path), np.array(cells), -1
+            _, distance = crossing(u)
+            mid = point + u*(.5*min(step, distance))
+            v = direction(mid)
+            # При резком повороте середина шага может указывать назад
+            # через только что пройденную грань. Уменьшаем шаг интегрирования.
+            advance_limit = step
+            k, t = crossing(v)
+            for _refine in range(10):
+                if t > advance_limit or flow[k] > 0:
+                    break
+                advance_limit *= .5
+                v = direction(point + u*(.5*min(advance_limit, distance)))
+                k, t = crossing(v)
+            if not np.isfinite(t):
+                return np.array(path), np.array(cells), -1
+            hit = t <= advance_limit
+            advance = min(advance_limit, t)
+            if hit and flow[k] <= 0:
+                hit = False
+                advance *= .5
+            point = point + advance*v
+            if np.linalg.norm(path[-1]-point) > eps:
+                path.append(point)
+                cells.append(index)
+            if hit:
+                f = ids[k]
+                index = int(mesh.other[f] if mesh.owner[f] == index else mesh.owner[f])
+                if index < 0:
+                    return np.array(path), np.array(cells), index
+                break
+        else:
+            return np.array(path), np.array(cells), -1
+    return np.array(path), np.array(cells), -1
 
 
-def streamlines(d: Domain, faces: np.ndarray, seed_mm: list[float] | None = None):
-    minus, plus = _normal_flux(d, faces)
+def streamlines(mesh: Mesh, phi: np.ndarray, seed_mm=None):
     if seed_mm is not None:
-        if not d.air[cell(d, seed_mm)]:
-            raise ValueError("Начало линии внутри твёрдой детали")
-        seeds = [(np.array(seed_mm) - d.origin)/d.step]
+        seeds = [(np.array(seed_mm), cell(mesh, seed_mm), -1)]
     else:
-        yz = np.argwhere(d.air[0])
-        lo, span = yz.min(axis=0), np.ptp(yz, axis=0) + 1
-        # Равномерно по площади входа. Число линий не означает расход.
-        seeds = [np.r_[0.0, lo + span * [(i+0.5)/6, (j+0.5)/4]]
-                 for i in range(6) for j in range(4)]
-    for seed in seeds:
-        if seed[0] == 0 and minus[tuple(seed.astype(int))][0] <= 0:
-            continue
-        yield _trace(d.air, minus, plus, seed, min(3200, 8*sum(d.air.shape)))
+        seeds = []
+        incoming = np.flatnonzero((mesh.other < -1) & (phi < 0))
+        patches = np.unique(mesh.other[incoming])
+        for patch in patches:
+            if phi[mesh.other == patch].sum() >= 0:
+                continue
+            faces = incoming[mesh.other[incoming] == patch]
+            # Распределяем по расходу, а не по числу граней: у стенок сетка мельче.
+            weights = -np.cumsum(phi[faces])
+            n = min(24, 192//len(patches))
+            selected = faces[np.searchsorted(weights, (np.arange(n)+.5)*weights[-1]/n)]
+            for j, f in enumerate(selected):
+                poly = mesh.polygon(f)
+                p = .7*mesh.fc[f] + .3*poly[j % len(poly)]
+                seeds.append((p, int(mesh.owner[f]), int(patch)))
+    for point, index, source in seeds:
+        path, cells, end = _trace(mesh, phi, point, index, 1600)
+        yield path, cells, source, end
 
 
 def _tube(path: np.ndarray, radii: np.ndarray, colors: np.ndarray):
@@ -121,18 +157,26 @@ def _tube(path: np.ndarray, radii: np.ndarray, colors: np.ndarray):
     return verts.reshape(-1, 3), faces, colors.repeat(6, axis=0)
 
 
-def volume(d: Domain, velocity: np.ndarray, faces: np.ndarray, mode: str,
-           seed_mm: list[float] | None = None) -> tuple[bytes, bytes, dict, dict]:
-    """GLB для общего окна и численная сводка для агента."""
+def volume(d: Domain, data: dict, mode: str, seed_mm=None, color_by="speed", port=None):
+    """Трубки строятся в координатах сборки, цвет портов одинаков для всех видов."""
+    import colorsys
+
+    mesh = data["mesh"]
+    velocity = data["velocity"]
     speed = np.linalg.norm(velocity, axis=1)
     vmax = float(speed.max())
     if not vmax:
         raise ValueError("В поле нет движения воздуха")
+    if port is not None and not any(p.name == port for p in d.ports):
+        raise ValueError(f"В задаче нет порта «{port}»")
     vertices, triangles, rgb = [], [], []
     count = 0
     z_values = []
-    stats = {"mode": mode, "max_m_s": vmax, "outlet": 0}
-    radius = min(0.32*d.step, np.linalg.norm(d.air.shape)*d.step/365)
+    stats = {"mode": mode, "max_m_s": vmax, "outlet": 0, "color_by": color_by}
+    radius = min(0.23*d.step, np.linalg.norm(d.span)/365)
+    palette = np.array([colorsys.hsv_to_rgb((.53 + .618*i) % 1, .78, 1)
+                        for i in range(len(d.ports))])*255
+    labels = {}
 
     def add(path, radii, colors):
         nonlocal count
@@ -144,58 +188,70 @@ def volume(d: Domain, velocity: np.ndarray, faces: np.ndarray, mode: str,
         count += len(v)
 
     if mode == "streamlines":
-        magnitude = np.zeros(d.air.shape)
-        magnitude[d.air] = speed
-        for path, cells, end in streamlines(d, faces, seed_mm):
+        if seed_mm is not None and color_by == "source":
+            raise ValueError("Линия из заданной точки не имеет входного порта")
+        walls = d.surface.submesh([np.flatnonzero(d.patch == -1)], append=True, repair=False)
+        for path, cells, source, end in streamlines(mesh, data["phi"], seed_mm):
             if len(path) < 2:
                 continue
-            stats[end] = stats.get(end, 0) + 1
-            path = d.origin + path*d.step
-            values = magnitude[tuple(cells.T)]
-            colors = _colors(np.r_[values, values[-1]]/vmax)
+            if port and not any(i < -1 and d.ports[-2-i].name == port for i in (source, end)):
+                continue
+            if end < -1:
+                stats["outlet"] += 1
+            if color_by == "speed":
+                values = speed[cells]
+                colors = _colors(np.r_[values, values[-1]]/vmax)
+            else:
+                index = -2-(source if color_by == "source" else end)
+                color = palette[index] if index >= 0 else np.full(3, 150)
+                name = d.ports[index].name if index >= 0 else "Не дошла до выхода"
+                labels[name] = "#%02x%02x%02x" % tuple(color.astype(int))
+                colors = np.tile(color, (len(path), 1)).astype(np.uint8)
             r = np.full(len(path), radius)
             length = np.r_[0., np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))]
-            spacing = max(7*d.step, np.linalg.norm(d.air.shape)*d.step/7)
+            spacing = max(6*d.step, np.linalg.norm(d.span)/7)
             for i in np.searchsorted(length, np.arange(spacing/2, length[-1], spacing)):
                 if 1 <= i < len(path)-1:
                     r[i:i+2] = [3*radius, 0.6*radius]
                     colors[i:i+2] = (247, 247, 242)
-            add(path, r, colors)
+            # Ограничиваем и трубку, и широкие указатели у полок и стенок.
+            # Сами проёмы не должны сужать концы линий.
+            clearance = walls.nearest.on_surface(path)[1]
+            add(path, np.minimum(r, .92*clearance), colors)
     else:
-        if seed_mm is not None:
-            raise ValueError("Начальная точка поддерживается только для линий тока")
-        pos = np.argwhere(d.air)
-        stride = max(1, math.ceil((d.air.size / 1000)**(1/3)))
-        # По одной движущейся ячейке на блок. Его центр может лежать
-        # в материале стенки даже на всём протяжении узкого канала.
+        if seed_mm is not None or port or color_by != "speed":
+            raise ValueError("Начальная точка и выбор портов поддерживаются только для линий тока")
+        pos = mesh.centers
+        stride = max(d.step, (np.prod(d.span)/1000)**(1/3))
         active = np.flatnonzero(speed > 0.01*vmax)
-        distance = ((pos[active] % stride - stride//2)**2).sum(axis=1)
-        ordered = active[np.argsort(distance, kind="stable")]
-        _, first = np.unique(pos[ordered] // stride, axis=0, return_index=True)
-        for i in ordered[first]:
+        blocks = (pos[active] - pos.min(0))/stride
+        order = np.argsort(((blocks % 1 - .5)**2).sum(axis=1), kind="stable")
+        _, first = np.unique(np.floor(blocks[order]), axis=0, return_index=True)
+        for i in active[order[first]]:
             direction = velocity[i]/speed[i]
-            center = pos[i] + 0.5
-            size = stride*0.8
-            while size > 1:
-                along = center + np.linspace(-size/2, size/2, 2*stride+1)[:, None]*direction
-                if ((along >= 0) & (along < d.air.shape)).all() and d.air[tuple(along.astype(int).T)].all():
-                    break
-                size *= 0.5
-            path = center + np.array([-0.5, 0.12, 0.13, 0.5])[:, None]*direction*size
-            add(d.origin + path*d.step, np.array([0.048, 0.048, 0.15, 0.005])*size*d.step,
-                _colors(np.full(4, speed[i]/vmax)))
+            faces = mesh.cell_faces(i)
+            # Умещаем каждую стрелку в её ячейке даже в тонких каналах.
+            area = mesh.areas[faces]
+            distance = abs(np.einsum("ij,ij->i", mesh.fc[faces]-pos[i], area))
+            size = 1.7*float(np.min(distance/np.linalg.norm(area, axis=1)))
+            if size > 1e-8:
+                path = pos[i]+np.array([-.5, .12, .13, .5])[:, None]*direction*size
+                add(path, np.array([.055, .055, .17, .005])*size, _colors(np.full(4, speed[i]/vmax)))
     if not vertices:
         raise ValueError("Нет видимых линий или стрелок. Выберите другую начальную точку или срез")
     v, f = np.vstack(vertices), np.vstack(triangles)
     rgb = np.vstack(rgb)
     blob = mesh_to_glb(v, f, name=NAME, vertex_colors=rgb)
     title = "Линии тока" if mode == "streamlines" else "Векторы скорости"
-    png = render_views(v, f, title=f"{title} · шаг {d.step:g} мм", tile=640,
-                       views=("изометрия", "спереди"), style="render",
-                       face_colors=rgb[f].mean(axis=1),
-                       legend=(("0", "#192c4b"), (f"{vmax/2:.3g}", "#72c69b"),
-                               (f"{vmax:.3g} м/с", "#cb363c")))
-    stats.update(count=len(vertices), z_range_mm=[float(min(z_values)), float(max(z_values))])
+    legend = (("0", "#192c4b"), (f"{vmax/2:.3g}", "#72c69b"), (f"{vmax:.3g} м/с", "#cb363c"))
+    if labels:
+        title += " по входу" if color_by == "source" else " по выходу"
+        legend = tuple(labels.items())[:6]
+    if d.momentum_scheme == "upwind":
+        title += " · upwind"
+    png = render_views(v, f, title=title, tile=640, views=("изометрия", "спереди"), style="render",
+                       face_colors=rgb[f].mean(axis=1), legend=legend)
+    stats.update(count=len(vertices), z_range_mm=[float(min(z_values)), float(max(z_values))], colors=labels)
     info = dict(tris=len(f), verts=len(v), bbox=[*v.min(axis=0), *v.max(axis=0)],
-                cfd_legend=["0", f"{vmax:.3g} м/с", title])
+                cfd_legend=["0", f"{vmax:.3g} м/с", title], cfd_colors=labels)
     return png, blob, info, stats

@@ -85,9 +85,13 @@ async def part_build(
         # выполняется на этой детали. Напоминание, а не проверка.
         reminded = _lesson_reminders(pr, printed)
         lines += [f"  ! {w}" for w in reminded]
-        return {"ok": all(r.ok for r in results.values()),
-                "parts": out, "events": events, "bed_warnings": place,
-                "lessons": reminded, "report": "\n".join(lines)}
+        response = {"ok": all(r.ok for r in results.values()),
+                    "parts": out, "events": events, "bed_warnings": place,
+                    "lessons": reminded, "report": "\n".join(lines)}
+        if "cfd" in pr.manifest:
+            from datum.doc.archive import fingerprint
+            response["stamp"] = fingerprint(pr.root)
+        return response
 
     return _guard(run)
 

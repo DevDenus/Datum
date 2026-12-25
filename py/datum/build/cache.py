@@ -292,8 +292,8 @@ class BuildCache:
         total = self._db.execute("SELECT COALESCE(SUM(size), 0) FROM objects").fetchone()[0]
         return total > self.budget_mb * 1048576
 
-    def gc(self, budget_mb: int | None = None) -> dict:
-        """Выбросить самые давно не используемые объекты до бюджета."""
+    def gc(self, budget_mb: int | None = None, *, keep: tuple[tuple[str, str], ...] = ()) -> dict:
+        """Уложиться в бюджет, сохранив объекты (отпечаток, расширение) текущего ответа."""
         budget = (budget_mb if budget_mb is not None else self.budget_mb) * 1048576
         rows = self._db.execute(
             "SELECT digest, ext, size FROM objects ORDER BY atime ASC").fetchall()
@@ -302,6 +302,8 @@ class BuildCache:
         for digest, ext, size in rows:
             if total <= budget:
                 break
+            if (digest, ext) in keep:
+                continue
             path = self._path(digest, ext)
             if path.is_file():
                 path.unlink()

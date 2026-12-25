@@ -2,7 +2,8 @@
 
 import numpy as np
 
-from .domain import Domain
+from datum.geom import box
+from .domain import Domain, Port
 from .foam import solve
 
 
@@ -14,12 +15,19 @@ def verify() -> dict:
     coeff = 12 / (1 - 192 / np.pi**5 * np.sum(np.tanh(odd * np.pi/2) / odd**5))
     expected = float(coeff * rho * nu * speed / a**2)
     cases = []
+    air = box(0, 144, 0, 12, 0, 12).to_trimesh()
+    ports = [Port("Вход", "flow", "in", (-1., 0., 0.), speed*a*a*3600),
+             Port("Выход", "opening", "", (1., 0., 0.))]
+    patch = np.full(len(air.faces), -1)
+    patch[air.face_normals[:, 0] < -.99] = 0
+    patch[air.face_normals[:, 0] > .99] = 1
     for n in (6, 12):
-        air = np.ones((12*n, n, n), dtype=bool)
-        d = Domain(air, np.zeros(3), 1000*a/n, speed*a*a*3600, rho, nu, "laminar")
+        d = Domain(air, patch, ports, 1000*a/n, rho, nu, "laminar", {})
         result = solve(d)
-        p = result["pressure"].reshape(air.shape).mean(axis=(1, 2))
-        gradient = float((p[6*n] - p[10*n]) / (4*a))
+        x = result["mesh"].centers[:, 0]
+        p = [result["pressure"][np.abs(x - (offset + d.step/2)) < .4*d.step].mean()
+             for offset in (72, 120)]
+        gradient = float((p[0] - p[1]) / (4*a))
         cases.append(dict(step_mm=d.step, gradient_pa_m=gradient, balance=result["balance"],
                           relative_error=abs(gradient / expected - 1)))
     ok = cases[1]["relative_error"] < min(0.05, cases[0]["relative_error"])
