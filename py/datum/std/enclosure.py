@@ -712,8 +712,9 @@ class Enclosure:
         from datum.geom.profile2d import slot_poly
 
         iw, idp, _ = self.inner
-        keep = self.column_reach + 2.0
+        keep = max(self.column_reach + 2.0, self.corner_r - self.wall)
         if face == "lid":
+            keep = max(keep, self.fit + self.lip_w)
             inset = self.fit + self.lip_w + 2.0
             default = (-iw / 2 + keep, -idp / 2 + inset, iw / 2 - keep, idp / 2 - inset)
         elif face in ("+X", "-X", "+Y", "-Y"):
@@ -721,8 +722,12 @@ class Enclosure:
             default = (-along, self.floor + 2.0, along, self.z_lid - self.lip_h - 1.0)
         else:
             raise EnclosureError(f"вентиляция: грань {face!r} — lid, +X, -X, +Y или -Y")
-        u0, v0, u1, v1 = region or default
+        u0, v0, u1, v1 = default if region is None else region
         length = (v1 - v0) if slot_l is None else slot_l
+        if not all(math.isfinite(x) for x in (u0, v0, u1, v1, length, slot_w, pitch)) or slot_w <= 0:
+            raise EnclosureError("вентиляция: нужны конечные размеры и положительная ширина прорези")
+        if length > v1 - v0:
+            raise EnclosureError(f"вентиляция {face}: длина прорези выходит за область region")
         if length < slot_w or u1 - u0 < slot_w:
             raise EnclosureError(f"вентиляция {face}: область {u1 - u0:.1f}×{v1 - v0:.1f} мм меньше "
                                  f"прорези {slot_w:g}")
@@ -731,13 +736,28 @@ class Enclosure:
         n = int((u1 - u0 - slot_w) // pitch) + 1
         start = (u0 + u1) / 2 - (n - 1) * pitch / 2
         vm = (v0 + v1) / 2
+        # Считаем полную площадь только у сквозных прорезей. На стенке
+        # исключаем углы, колонны, дно и заходящую внутрь губку крышки.
+        if face == "lid":
+            a = iw / 2 - self.fit - self.lip_w
+            b = idp / 2 - self.fit - self.lip_w
+            bottom, top = -b, b
+        else:
+            a = (idp if face[1] == "X" else iw) / 2 - max(self.column_reach, self.corner_r - self.wall)
+            bottom, top = self.floor, self.z_lid - self.lip_h
+        if (start - slot_w / 2 < -a or start + (n - 1) * pitch + slot_w / 2 > a
+                or vm - length / 2 < bottom or vm + length / 2 > top):
+            raise EnclosureError(f"вентиляция {face}: прорези выходят за свободную часть грани")
         slots = []
         for i in range(n):
             u = start + i * pitch
             slots.append(slot_poly(u, vm - length / 2 + slot_w / 2, u, vm + length / 2 - slot_w / 2,
                                    slot_w))
         if face == "lid":
+            opening = self._outline().buffer(-self.wall, join_style=2)
             for s in slots:
+                if not opening.covers(s):
+                    raise EnclosureError("вентиляция крышки выходит за контур внутренней полости")
                 if any(s.intersects(c.buffer(0.5)) for c in self._column_shapes()):
                     raise EnclosureError("вентиляция крышки задевает бобышки винтов: сузьте region")
         else:
@@ -748,6 +768,9 @@ class Enclosure:
                     if any(s.intersects(port) for s in slots):
                         raise EnclosureError(f"вентиляция {face} задевает проём порта "
                                              f"{c.port.name}: сузьте region")
+        for earlier in self._vents:
+            if earlier.face == face and any(s.intersects(t) for s in slots for t in earlier.slots):
+                raise EnclosureError(f"вентиляция {face}: прорези перекрывают уже заданные")
         z = self.z_lid + self.lid_t if face == "lid" else vm
         self._vents.append(_Vent(face, slots, z, sum(s.area for s in slots)))
         self._cache.clear()

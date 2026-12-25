@@ -280,6 +280,39 @@ def test_thin_boss_wall_fails_the_boss_check():
     assert {r.id for r in bad} == {"корпус.стойки.стенка", "корпус.колонны.стенка"}
 
 
+@pytest.mark.parametrize("face,region", [
+    ("+Y", (-5, 150, 5, 170)), ("-X", (0, 0, 8, 8)),
+    ("+X", (40, 4, 48, 8)), ("lid", (0, 0, 90, 12)),
+])
+def test_vents_outside_the_open_wall_or_lid_do_not_count(face, region):
+    e = _enc()
+    before = e.thermal(45)[0].value
+    with pytest.raises(EnclosureError, match="вентиляция"):
+        e.vents(face, region)
+    assert e.vent_area_mm2 == 0 and e.thermal(45)[0].value == before
+
+
+def test_default_lid_vents_fit_inside_a_wide_lip():
+    e = _enc(lid_screws=None, lip_w=4)
+    before = vol(e.lid())
+    e.vents("lid")
+    assert e.vent_area_mm2 > 0
+    assert before - vol(e.lid()) == pytest.approx(e.vent_area_mm2 * e.lid_t, rel=1e-5)
+
+
+def test_vent_area_matches_removed_material_and_is_not_counted_twice():
+    e = _enc()
+    before = vol(e.base())
+    region = (-8, e.floor + 1, 8, e.floor + 5)
+    e.vents("+Y", region)
+    area = e.vent_area_mm2
+    assert area > 0
+    assert before - vol(e.base()) == pytest.approx(area * e.wall, rel=1e-5)
+    with pytest.raises(EnclosureError, match="перекрывают"):
+        e.vents("+Y", region)
+    assert e.vent_area_mm2 == area
+
+
 def test_thermal_is_delegated_with_air_limit():
     r = _enc().thermal(60.0)
     assert len(r) == 1 and r[0].status in ("pass", "fail", "warn")

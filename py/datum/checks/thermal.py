@@ -558,15 +558,20 @@ def component_temperature(*, components, limit: float | None = None, power=0.0,
             budgets.append((limit, "воздух"))
         budget, who = min(budgets)
         hopeless = [r for r in rows if ambient + r["self"][1] >= r["limit"]]
-        if hopeless:
+        if limit is not None and limit <= ambient:
+            min_fan = math.inf
+            fan_advice = (f"вентилятор не поможет — предел воздуха {limit:g} °C не выше "
+                          f"температуры снаружи {ambient:g} °C. Нужен более холодный приток")
+        elif hopeless:
             min_fan = math.inf
             fan_advice = ("вентилятор не поможет — нужен радиатор (меньше θ): даже при "
                           "воздухе, равном окружающему, " + "; ".join(
                               f"{r['name']} {ambient:g} + {r['watts'][1]:g}·{r['theta'][1]:g}"
                               f" = {ambient + r['self'][1]:.1f} °C > {r['limit']:g}"
                               for r in hopeless))
+        elif not math.isfinite(min_fan := _min_fan(env, p_hi, budget)):
+            fan_advice = "требуемый расход выходит за диапазон модели. Проверьте мощность и пределы"
         else:
-            min_fan = _min_fan(env, p_hi, budget)
             if vent_area > 0:
                 dp = _impedance_k(env["a_eff_m2"], discharge, env["rho"]) * (min_fan / 3600) ** 2
                 tail = (f"через имеющиеся щели {vent_area:.0f} мм² это {dp:.3g} Па напора — "

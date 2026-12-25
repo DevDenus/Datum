@@ -129,6 +129,17 @@ def test_min_fan_passes_and_slightly_less_fails():
     assert enough[0].evidence[0].data["min_fan_flow_m3h"] is None   # вентилятор дан — не советуем
 
 
+@pytest.mark.parametrize("limit", [25, 30])
+def test_fan_cannot_cool_air_to_or_below_ambient(limit):
+    air, chip = component_temperature(
+        components=[{"name": "U1", "watts": 1, "theta": 3, "limit": 90}],
+        area=BOX_AREA, ambient=30, limit=limit, vent_area=400, vent_height=20)
+    assert air.status == "fail" and chip.status == "pass"
+    assert "вентилятор не поможет" in air.message.lower()
+    assert "inf" not in air.message
+    assert air.evidence[0].data["min_fan_flow_m3h"] == math.inf
+
+
 def test_radiator_needed_when_theta_alone_overheats():
     """25 + 3·25 = 100 °C > 80 даже при воздухе = окружающему: вентилятор бессилен."""
     res = component_temperature(components=[{"name": "SoC", "watts": 3, "theta": 25,
