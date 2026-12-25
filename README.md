@@ -240,6 +240,7 @@ make audit   # лицензии и известные уязвимости за�
 ## Авторы
 
 - **Black Triangle** ([@HelpFreedom](https://github.com/HelpFreedom)) — автор и владелец проекта
+- **[@LborV](https://github.com/LborV)** — импорт STEP, каталог моделей, корпуса под платы и тепловые проверки из [PR #19](https://github.com/HelpFreedom/Datum/pull/19). Решатель естественной конвекции из этого PR в ветку не переносили.
 - **Codex** (OpenAI) — интеграция агента, настройки подключения и тесты
 
 Как предложить правку — [CONTRIBUTING.md](CONTRIBUTING.md).

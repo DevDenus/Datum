@@ -243,6 +243,7 @@ make audit   # licences and known vulnerabilities of dependencies (needs network
 ## Authors
 
 - **Black Triangle** ([@HelpFreedom](https://github.com/HelpFreedom)) — author and owner
+- **[@LborV](https://github.com/LborV)** — STEP import, model catalog, PCB enclosures, and thermal checks from [PR #19](https://github.com/HelpFreedom/Datum/pull/19). This branch omits the natural convection solver from that PR.
 - **Codex** (OpenAI) — agent integration, connection settings, and tests
 
 How to propose a change — [CONTRIBUTING.md](CONTRIBUTING.md).
