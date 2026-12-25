@@ -16,6 +16,8 @@ STEP и ремонт) — в воркере, тем же `import_model`/`import_
 
 from __future__ import annotations
 
+import asyncio
+import threading
 from typing import Annotated, Any, Literal
 
 from datum.tools.ops import Project, _err, _guard
@@ -24,6 +26,15 @@ from datum.tools.registry import Arg, op
 __all__ = ["catalog_search", "catalog_index", "catalog_fetch", "catalog_import"]
 
 Source = Literal["kicad", "freecad", "adafruit"]
+
+# Сетевой клиент синхронный. Защищаем парную запись модели и origin.json
+# в общем кеше от одновременного refresh в том же процессе.
+_CATALOG_LOCK = threading.Lock()
+
+
+def _run_catalog(run):
+    with _CATALOG_LOCK:
+        return _guard(run)
 
 
 def _item_line(it) -> str:
@@ -65,7 +76,7 @@ async def catalog_search(
         return {"items": [it.as_dict() for it in items], "notes": notes,
                 "report": "\n".join(lines)}
 
-    return _guard(run)
+    return await asyncio.to_thread(_run_catalog, run)
 
 
 @op("catalog_index", cli_name="catalog-index", group="каталог",
@@ -95,7 +106,7 @@ async def catalog_index(
             parts.append(info["note"])
         return {**info, "report": ", ".join(parts)}
 
-    return _guard(run)
+    return await asyncio.to_thread(_run_catalog, run)
 
 
 @op("catalog_fetch", cli_name="catalog-fetch", group="каталог",
@@ -119,18 +130,20 @@ async def catalog_fetch(
             local = _fetch(source, item, refresh)
         except CatalogError as e:
             return _err(str(e))
-        origin = origin_of(local) or {}
-        lines = [f"[{source}] {origin.get('path', path)} → {local}"] + _license_lines(origin)
+        origin = origin_of(local)
+        if not origin:
+            return _err(f"{local}: происхождение файла не подтверждено. Повторите catalog_fetch с refresh=true")
+        lines = [f"[{source}] {origin.get('path') or item} → {local}"] + _license_lines(origin)
         return {"file": str(local), "origin": origin, "report": "\n".join(lines)}
 
-    return _guard(run)
+    return await asyncio.to_thread(_run_catalog, run)
 
 
 def _fetch(source: str, path: str, refresh: bool):
     from datum.catalog import fetch, find_item, kicad_model
 
     if source == "kicad" and ("3DMODEL_DIR" in path or path.lower().endswith(".wrl")):
-        return kicad_model(path)
+        return kicad_model(path, refresh=refresh)
     return fetch(find_item(source, path), refresh=refresh)
 
 
@@ -195,4 +208,4 @@ async def catalog_import(
             report += "\n" + "\n".join(_license_lines(origin))
         return {**result, "origin": origin, "catalog_file": str(local), "report": report}
 
-    return _guard(run)
+    return await asyncio.to_thread(_run_catalog, run)

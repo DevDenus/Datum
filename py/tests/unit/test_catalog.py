@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import threading
 import urllib.error
 
 import pytest
@@ -116,6 +117,39 @@ def test_kicad_model_path_from_a_board_fetches_step_with_origin(net):
     assert origin_of(path) is None
 
 
+def test_catalog_fetch_reports_origin_and_can_refresh_board_model(net):
+    from pathlib import Path
+    from datum.tools.ops_catalog import catalog_fetch
+
+    _kicad_routes(net)
+    item = "${KICAD9_3DMODEL_DIR}/Connector_USB.3dshapes/USB_C_Receptacle_GCT_USB4085.wrl"
+    result = asyncio.run(catalog_fetch(source="kicad", item=item))
+    assert "error" not in result, result
+    assert result["origin"]["path"].endswith(".step")
+    assert result["origin"]["license"] in result["report"]
+    path = Path(result["file"])
+    path.write_bytes(b"partial")
+    assert "refresh=true" in asyncio.run(catalog_fetch(source="kicad", item=item))["error"]
+    refreshed = asyncio.run(catalog_fetch(source="kicad", item=item, refresh=True))
+    assert "error" not in refreshed and path.read_bytes().startswith(b"ISO-10303-21")
+
+
+async def test_catalog_does_not_block_the_event_loop(monkeypatch):
+    from datum.tools.ops_catalog import catalog_search
+
+    loop = asyncio.get_running_loop()
+    responded = threading.Event()
+
+    def wait_for_loop(*args, **kwargs):
+        loop.call_soon_threadsafe(responded.set)
+        assert responded.wait(2), "пока каталог ждёт, сервер должен принимать другие события"
+        return [], []
+
+    monkeypatch.setattr("datum.catalog.search", wait_for_loop)
+    result = await catalog_search("usb")
+    assert "error" not in result, result
+
+
 def test_kicad_model_unknown_names_neighbours(net):
     from datum.catalog import CatalogError, kicad_model
 
@@ -161,13 +195,9 @@ def test_github_search_and_import_into_project(net, tmp_path, monkeypatch):
     assert [i["path"] for i in found["items"]] == ["4884 Feather RP2040/4884 Feather RP2040.stl"]
     assert found["items"][0]["license"].startswith("MIT")
 
-    # Импорт — на месте, без воркера (в жизни — воркер без сети).
-    # Операция синхронна внутри цикла событий — свой цикл импорту даёт поток.
-    from concurrent.futures import ThreadPoolExecutor
-
+    # В потоке каталога можно запустить импорт на месте без воркера.
     def in_place(fn, kwargs, headroom):
-        with ThreadPoolExecutor(1) as pool:
-            return pool.submit(lambda: asyncio.run(fn(**kwargs))).result()
+        return asyncio.run(fn(**kwargs))
 
     monkeypatch.setattr(ops_catalog, "_run_import", in_place)
     root = tmp_path / "проект"

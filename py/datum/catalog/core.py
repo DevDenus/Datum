@@ -408,7 +408,7 @@ def origin_of(path: str | Path) -> dict | None:
 _KICAD_PATH_RE = re.compile(r"(?:^|[/\\])([A-Za-z0-9_.+-]+)\.3dshapes[/\\]([^/\\]+)$")
 
 
-def kicad_model(model_path: str) -> Path:
+def kicad_model(model_path: str, *, refresh: bool = False) -> Path:
     """Модель KiCad по пути из платы — скачанный STEP в кеше.
 
     Плата KiCad ссылается на модель так:
@@ -428,7 +428,7 @@ def kicad_model(model_path: str) -> Path:
     for suffix in (".step", ".stp"):
         path = f"{lib}.3dshapes/{stem}{suffix}"
         if path in known:
-            return fetch(_item("kicad", path))
+            return fetch(_item("kicad", path), refresh=refresh)
     near = [p for p in known if stem.lower()[:12] in p.lower()][:5]
     raise CatalogError(f"в библиотеке KiCad {lib} нет STEP для {stem!r}"
                        + (f"; похожие: {', '.join(near)}" if near else ""))
