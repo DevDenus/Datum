@@ -89,3 +89,17 @@ install: build
 	mkdir -p $(BIN)
 	ln -sfn $(CURDIR)/scripts/datum $(BIN)/datum
 	@echo "datum → $(BIN)/datum"
+
+# Опционально: OpenFOAM v1912. Обычный make check обходится без решателя.
+.PHONY: cfd cfd-verify cfd-ui
+cfd: cfd-verify
+	$(PY) scripts/cfd_check.py
+
+cfd-verify:
+	cd py && ../$(PY) -m datum.cli cfd-verify
+
+cfd-ui:
+	mkdir -p $(SCRATCH)
+	work=$$(mktemp -d "$(SCRATCH)/cfd.XXXXXX") && \
+		mkdir "$$work/airflow" && cp -r examples/airflow-3d/datum.toml examples/airflow-3d/parts examples/airflow-3d/params "$$work/airflow" && \
+		DATUM_SCENARIO=scripts/ui/cfd.cjs DATUM_OUT="$$work/cfd.png" npm start -- "$$work/airflow"

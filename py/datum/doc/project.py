@@ -1242,6 +1242,15 @@ class Project:
             read |= set(res.depends_on)
         for result in run.results:
             read |= set(result.depends_on)
+        # Декларация обдува ссылается на параметры по имени. Чтобы учесть
+        # их назначение при обычной проверке, запускать OpenFOAM не требуется.
+        cfd = self.manifest.get("cfd")
+        if isinstance(cfd, dict):
+            for key in ("step", "flow", "fan_flow", "fan_pressure", "density", "viscosity", "inlet", "outlet"):
+                raw = cfd.get(key)
+                for ref in raw if isinstance(raw, list) else [raw]:
+                    if isinstance(ref, str) and ref in self.params:
+                        read.add(ref)
         for name in list(read):
             read |= set(self.params.depends_on(name))
         return sorted(p.name for p in self.params

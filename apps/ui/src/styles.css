@@ -1588,3 +1588,18 @@ kbd {
 .trash-text { display: flex; flex: 1; min-width: 0; flex-direction: column; }
 .trash-text .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
 .trash-text .sub { color: var(--dim); font-size: 11.5px; }
+
+.cfd-menu { width: 304px; max-height: 55vh; overflow-y: auto; }
+.cfd-menu button:hover:not(:disabled) { background: var(--accent-line); }
+.cfd-section { display: flex; padding-top: 6px; gap: 2px; }
+.cfd-section input { width: 76px; min-width: 0; }
+.cfd-opacity { display: flex; align-items: center; gap: 6px; padding: 4px 8px; white-space: nowrap; font-size: 12px; }
+.cfd-opacity input { min-width: 50px; width: 0; flex: 1; }
+.cfd-report { white-space: pre-line; overflow-wrap: anywhere; line-height: 1.45; }
+.cfd-legend { bottom: 58px; right: 12px; font-size: 12px; padding: 6px 10px; gap: 8px; pointer-events: none; }
+.cfd-legend span {
+  width: 100px;
+  height: 8px;
+  border-radius: 3px;
+  background: linear-gradient(to right, #192c4b, #1a5b91, #109ca9, #72c69b, #f6d163, #f27a40, #cb363c);
+}

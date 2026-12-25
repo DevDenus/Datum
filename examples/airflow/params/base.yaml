@@ -1,0 +1,13 @@
+L: {value: 160, unit: mm, provenance: chosen, reason: длина корпуса}
+W: {value: 80, unit: mm, provenance: chosen, reason: ширина корпуса}
+H: {value: 32, unit: mm, provenance: chosen, reason: высота с крышкой}
+T: {value: 4, unit: mm, provenance: chosen, reason: стенки и крышка}
+Y0: {value: 12, unit: mm, provenance: chosen, reason: начало окна по Y}
+Y1: {value: 36, unit: mm, provenance: chosen, reason: конец окна по Y}
+Z0: {value: 8, unit: mm, provenance: chosen, reason: низ окна}
+Z1: {value: 24, unit: mm, provenance: chosen, reason: верх окна}
+GAP: {value: 24, unit: mm, provenance: chosen, reason: проход у дальней стенки}
+CELL: {value: 2, unit: mm, provenance: chosen, reason: восемь ячеек по высоте окна}
+FLOW: {value: 0.13824, unit: m3/h, provenance: chosen, reason: контрольный обдув 0.1 м/с на входе}
+RHO: {value: 1.2, unit: kg/m3, provenance: assumed, range: [1.15, 1.25], reason: воздух при комнатной температуре}
+NU: {value: 0.000015, unit: m2/s, provenance: assumed, range: [0.000014, 0.000016], reason: кинематическая вязкость комнатного воздуха}

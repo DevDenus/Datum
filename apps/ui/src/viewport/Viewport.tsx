@@ -44,6 +44,7 @@ import { AxisGizmo, ViewCube } from "./Orientation";
 import { readoutOf, WindowReporter } from "./report";
 import type { PlaneName, SceneSectionAnswer } from "./section";
 import { Viewport as Scene, type CameraListener } from "./scene";
+import { CFD_OVERLAY, CfdLauncher } from "./CfdLauncher";
 import { SimLauncher } from "./SimLauncher";
 import { SimPlayer } from "./SimPlayer";
 import { heatColor } from "./sim";
@@ -122,6 +123,8 @@ export function ViewportPanel() {
   const jointPoses = useUi((s) => s.joints);
   const checkRun = useDoc((s) => s.checks);
   const hidden = useUi((s) => s.hidden);
+  const cfdLegend = !hidden.includes(CFD_OVERLAY) && parts[CFD_OVERLAY]?.cfdLegend;
+  const [opacity, setOpacity] = useState(22);
   const ghosts = useDoc((s) => s.ghosts);
   const ghostShown = useUi((s) => s.ghostShown);
   const grid = useUi((s) => s.grid);
@@ -324,6 +327,10 @@ export function ViewportPanel() {
   }, [hidden]);
 
   useEffect(() => {
+    sceneRef.current?.setOverlay(CFD_OVERLAY, cfdLegend ? opacity / 100 : 1);
+  }, [cfdLegend, opacity, ready]);
+
+  useEffect(() => {
     sceneRef.current?.setGrid(grid);
   }, [grid]);
 
@@ -420,6 +427,11 @@ export function ViewportPanel() {
   return (
     <div ref={hostRef} className="viewport-host">
       <canvas ref={canvasRef} className="viewport-canvas" />
+      {cfdLegend && (
+        <div className="vp-bar cfd-legend">
+          {cfdLegend[2]} · {cfdLegend[0]} <span /> {cfdLegend[1]}
+        </div>
+      )}
 
       {/* ------------------------------------------------ виды и вписывание */}
       <div className="vp-bar vp-top-left">
@@ -469,6 +481,7 @@ export function ViewportPanel() {
         </button>
         <span className="vp-sep" />
         <SimLauncher />
+        <CfdLauncher opacity={opacity} setOpacity={setOpacity} />
       </div>
 
       {/* --------------------------------------------------------- замеры */}

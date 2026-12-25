@@ -46,6 +46,8 @@ export function parseNotice(event: Record<string, unknown>): SimNotice | null {
 }
 
 export interface PartView {
+  cfdField?: string;
+  cfdLegend?: string[];
   name: string;
   digest: string;
   url: string;
@@ -273,6 +275,7 @@ export interface ArchiveState {
 }
 
 export interface ProjectInfo {
+  has_cfd?: boolean;
   name: string;
   archive?: ArchiveState | null;
   /** Отпечаток файлов проекта: изменились ли с последнего обновления окна. */
@@ -555,6 +558,9 @@ export const useDoc = create<DocState>((set, get) => ({
       return;
     }
     if (event.t === "geom.updated") {
+      // После переподключения может прийти поле от прежней версии проекта.
+      const stamp = get().info?.stamp;
+      if (event.cfd_stamp && stamp && event.cfd_stamp !== stamp) return;
       const part = String(event.part ?? "");
       if (!part) return;
       set((state) => ({
@@ -571,6 +577,8 @@ export const useDoc = create<DocState>((set, get) => ({
             volumeMm3: Number(event.volume_mm3 ?? 0),
             bodies: Number(event.bodies ?? 0),
             draft: Boolean(event.draft),
+            cfdField: typeof event.cfd_field === "string" ? event.cfd_field : undefined,
+            cfdLegend: Array.isArray(event.cfd_legend) ? event.cfd_legend.map(String) : undefined,
           },
         },
       }));

@@ -1,0 +1,2 @@
+FAN_FLOW: {value: 0.30, unit: m3/h, provenance: chosen, reason: контрольная линейная характеристика при нулевом напоре}
+FAN_HEAD: {value: 0.05, unit: Pa, provenance: chosen, reason: контрольный полный напор при нулевом расходе}

@@ -78,6 +78,8 @@ export class Viewport {
   private controls: OrbitControls;
   private plate: Plate;
   private parts = new Map<string, Loaded>();
+  private overlay: { name: string; opacity: number } | null = null;
+  private original = new WeakMap<THREE.Material, Pick<THREE.Material, "transparent" | "depthWrite" | "opacity">>();
   /**
    * Загрузки в полёте: деталь → отпечаток, который грузится. Раньше деталь
    * попадала в `parts` только в колбэке загрузчика, и второй `sync`, пришедший
@@ -492,6 +494,39 @@ export class Viewport {
     this.invalidate();
   }
 
+  /** Просвечивать детали только на время показа поля внутри сборки. */
+  setOverlay(name: string, opacity: number): void {
+    if (!this.overlay && opacity === 1) return;
+    this.overlay = opacity < 1 ? { name, opacity } : null;
+    for (const [part, loaded] of this.parts) {
+      if (part !== name) this.applyOpacity(loaded.object, opacity);
+    }
+    this.invalidate();
+  }
+
+  private applyOpacity(object: THREE.Object3D, opacity: number): void {
+    object.traverse((node) => {
+      if (!(node instanceof THREE.Mesh)) return;
+      for (const material of materialsOf(node)) {
+        const saved = this.original.get(material);
+        const wasTransparent = material.transparent;
+        if (opacity < 1) {
+          if (!saved) {
+            const { transparent, depthWrite, opacity } = material;
+            this.original.set(material, { transparent, depthWrite, opacity });
+          }
+          material.transparent = true;
+          material.depthWrite = false;
+          material.opacity = opacity;
+        } else if (saved) {
+          Object.assign(material, saved);
+          this.original.delete(material);
+        }
+        if (wasTransparent !== material.transparent) material.needsUpdate = true;
+      }
+    });
+  }
+
   /**
    * Спрятать детали. Спрятанная не ловит замер, не даёт крышку среза и не
    * участвует во «вписать» — иначе камера вписывала бы то, чего не видно.
@@ -590,6 +625,7 @@ export class Viewport {
           }
           object.name = part.name;
           object.visible = !this.hidden.has(part.name);
+          if (this.overlay && part.name !== this.overlay.name) this.applyOpacity(object, this.overlay.opacity);
           object.traverse((node) => {
             if ((node as THREE.Mesh).isMesh) node.castShadow = true;
           });

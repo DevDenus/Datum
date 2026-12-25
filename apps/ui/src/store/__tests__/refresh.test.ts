@@ -59,4 +59,14 @@ describe("обновление окна", () => {
     await Promise.all([doc.refreshAll(), doc.refreshAll(), doc.refreshAll()]);
     expect(calls.filter((c) => c === "check_run")).toHaveLength(2);
   });
+
+  it("поздний слой CFD не заменяет поле текущей сборки", async () => {
+    const { useDoc } = await import("../doc");
+    const doc = useDoc.getState();
+    await doc.refreshAll();
+    const part = "CFD · воздух";
+    doc.applyEvent({ seq: 9, t: "geom.updated", part, cfd_stamp: stamp, cfd_field: "current" });
+    doc.applyEvent({ seq: 10, t: "geom.updated", part, cfd_stamp: "old", cfd_field: "stale" });
+    expect(useDoc.getState().parts[part]?.cfdField).toBe("current");
+  });
 });

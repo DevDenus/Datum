@@ -1,0 +1,13 @@
+schema = 1
+name = "Обдув через два яруса"
+units = "mm"
+
+[cfd]
+parts = ["корпус", "крышка", "каналы"]
+inlet = ["Y0", "Y1", "T", "LOW"]
+outlet = ["Y2", "Y3", "T", "LOW"]
+step = "CELL"
+flow = "FLOW"
+density = "RHO"
+viscosity = "NU"
+model = "laminar"

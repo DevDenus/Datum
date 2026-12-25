@@ -1,0 +1,17 @@
+L: {value: 160, unit: mm, provenance: chosen, reason: длина корпуса}
+W: {value: 80, unit: mm, provenance: chosen, reason: ширина корпуса}
+H: {value: 56, unit: mm, provenance: chosen, reason: высота с крышкой}
+T: {value: 4, unit: mm, provenance: chosen, reason: толщина стенок и полок}
+Y0: {value: 12, unit: mm, provenance: chosen, reason: начало входного окна}
+Y1: {value: 36, unit: mm, provenance: chosen, reason: конец входного окна}
+Y2: {value: 44, unit: mm, provenance: chosen, reason: начало выходного окна}
+Y3: {value: 68, unit: mm, provenance: chosen, reason: конец выходного окна}
+LOW: {value: 16, unit: mm, provenance: chosen, reason: нижняя полка}
+HIGH: {value: 32, unit: mm, provenance: chosen, reason: верхняя полка}
+A: {value: 28, unit: mm, provenance: chosen, reason: начало нижнего прохода по X}
+B: {value: 52, unit: mm, provenance: chosen, reason: смещение верхнего прохода по X}
+C: {value: 72, unit: mm, provenance: chosen, reason: конец верхнего прохода по X}
+CELL: {value: 2, unit: mm, provenance: chosen, reason: шесть ячеек по высоте входа}
+FLOW: {value: 0.10368, unit: m3/h, provenance: chosen, reason: контрольный обдув 0.1 м/с на входе}
+RHO: {value: 1.2, unit: kg/m3, provenance: assumed, range: [1.15, 1.25], reason: комнатный воздух}
+NU: {value: 0.000015, unit: m2/s, provenance: assumed, range: [0.000014, 0.000016], reason: кинематическая вязкость воздуха}

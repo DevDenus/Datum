@@ -74,6 +74,10 @@ BASELINE: dict[str, dict] = {
     # строковый аргумент — ответ обязан быть отказом словами, а не записью урока
     "print_log": dict(outcome="заметка", text="проба", part="крышка"),
     "sim_run": dict(mechanism="нет", scenario="нет"),
+    "cfd_probe": dict(field="0" * 64),
+    "cfd_section": dict(field="0" * 64),
+    "cfd_flux": dict(field="0" * 64),
+    "cfd_volume": dict(field="0" * 64),
     "sim_stress": dict(mechanism="нет", scenario="нет"),
     # STEP-допуск у меша — отказ словами; у каталога крайние числа отсекаются
     # до сети (limit 1…500, tolerance 0.001…5), поэтому в сеть тест не ходит

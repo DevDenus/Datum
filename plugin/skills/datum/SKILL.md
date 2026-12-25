@@ -162,6 +162,7 @@ Datum существует ради одного: ловить ошибки ко
 * `references/assembly.md` — `assembly.yaml`, шарниры, знак оси, `against`.
 * `references/checks.md` — каталог проверок с разбором провалов.
 * `references/strength.md` — МКЭ, материал, сила защёлки.
+* `references/cfd.md` — обдув корпуса в OpenFOAM на CPU, линии тока, давление и расход через проёмы.
 * `references/mechanics.md` — узлы: виды отказа, лишние связи, точность.
 * `references/simulation.md` — механизм, сценарии, масса, что править.
   **Перед `@mechanism`.**

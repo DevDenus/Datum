@@ -39,7 +39,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 __all__ = ["limits_for", "WorkerLimits", "WorkerOutcome", "BuildWorker", "run_in_worker",
-           "wait_or_cancel", "current_vsize_mb", "LimitTooLow", "stage", "emit", "emit_to"]
+           "wait_or_cancel", "current_vsize_mb", "LimitTooLow", "stage", "emit", "emit_to",
+           "worker_directory"]
 
 
 #: Пол для подбираемого предела памяти, МБ.
@@ -95,6 +96,11 @@ _MAGIC = b"DTWR"
 _STAGE_FILE: str | None = None
 #: Вложенные этапы: (текст, начало по time.monotonic).
 _STAGES: list[tuple[str, float]] = []
+
+
+def worker_directory() -> Path | None:
+    """Каталог, который родитель уберёт даже при SIGKILL. Вне воркера — None."""
+    return Path(_STAGE_FILE).parent if _STAGE_FILE else None
 
 
 def _write_stage() -> None:

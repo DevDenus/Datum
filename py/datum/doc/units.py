@@ -78,6 +78,7 @@ _FACTORS: dict[str, tuple[float, str]] = {
     # ждут м³/ч. 1 CFM = 0.0283168 м³ × 60 = 1.699 м³/ч.
     "m3/h": (1.0, "air_flow"), "м³/ч": (1.0, "air_flow"), "м3/ч": (1.0, "air_flow"),
     "CFM": (1.699, "air_flow"),
+    "m2/s": (1.0, "kinematic_viscosity"), "м²/с": (1.0, "kinematic_viscosity"),
     # безразмерные
     "": (1.0, "scalar"), "-": (1.0, "scalar"), "шт": (1.0, "count"),
     "%": (0.01, "scalar"),
@@ -89,7 +90,8 @@ CANONICAL = {"length": "mm", "angle": "deg", "force": "N",
              "scalar": "", "count": "шт",
              "torque": "N·m", "angular_speed": "deg/s", "speed": "mm/s", "time": "s",
              "stiffness": "N/mm", "voltage": "V", "current": "A", "power": "W",
-             "temperature": "°C", "thermal_resistance": "°C/W", "air_flow": "m3/h"}
+             "temperature": "°C", "thermal_resistance": "°C/W", "air_flow": "m3/h",
+             "kinematic_viscosity": "m2/s"}
 
 # Единица начинается не с цифры, но цифры в ней бывают: «g/cm3».
 _QTY = re.compile(r"^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*([^\s\d]\S*)?\s*$")

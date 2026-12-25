@@ -76,6 +76,8 @@ async def project_info(project: Project) -> dict[str, Any]:
         # Отпечаток файлов проекта (stat, без чтения): по нему окно отличает
         # «файлы изменились» от отклика на свою же правку и не гоняет проверки
         # дважды (найдено обзором: каждая правка из окна — два прогона).
+        if "cfd" in pr.manifest:
+            s["has_cfd"] = True
         return {**s, "archive": saved, "stamp": files_stamp(pr.root),
                 "report": "\n".join(lines)}
 
